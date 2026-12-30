@@ -353,7 +353,6 @@ func _setup_kickoff(kicking_team: int) -> void:
 	var h_abbr := GameData.get_team_abbr(GameData.home_team_id)
 	var a_abbr := GameData.get_team_abbr(GameData.away_team_id)
 	var prefix := (GameData.get_cup_round_name() + " — ") if GameData.cup_active else ""
-	hud.show_banner("%sSAQUE INICIAL   %s vs %s" % [prefix, h_abbr, a_abbr], 1.4)
 	if MatchState.current_half == 1 and MatchState.home_score == 0 and MatchState.away_score == 0:
 		var h_name := str(GameData.get_team(GameData.home_team_id).get("team_name", h_abbr))
 		var a_name := str(GameData.get_team(GameData.away_team_id).get("team_name", a_abbr))
@@ -430,7 +429,8 @@ func _process(delta: float) -> void:
 		return
 
 	# OPEN_PLAY
-	MatchState.match_elapsed_real += delta
+	if not MatchRules.is_clock_stopped():
+		MatchState.match_elapsed_real += delta
 	if _fk_wall_armed and ball.owner_player == null:
 		_fk_wall_armed = false
 		for wp in _fk_wall_players:
@@ -466,7 +466,7 @@ func _process(delta: float) -> void:
 	# WE3 smart end-of-half / injury-time whistle (func_80076E7C.c):
 	# Blow immediately in midfield (|x| < 22m), but allow attacking plays in final third until stalled > 2.2s
 	var half_dur := GameData.half_duration_seconds * (0.3333 if MatchState.current_half >= 3 else 1.0)
-	if GameData.game_mode != "training" and MatchState.match_elapsed_real >= half_dur and not MatchRules.is_dead_ball():
+	if GameData.game_mode != "training" and MatchState.match_elapsed_real >= half_dur and not MatchRules.is_clock_stopped():
 		var should_whistle := false
 		if bx_abs < 22.0:
 			should_whistle = true
@@ -714,25 +714,18 @@ func _on_out_of_bounds(event_type: String, restart_pos: Vector3, restart_team: i
 	match event_type:
 		"throw_in":
 			MatchState.set_phase(MatchState.Phase.OUT_THROW_IN)
-			hud.show_banner("SAQUE DE BANDA", 1.1)
 		"corner":
 			MatchState.set_phase(MatchState.Phase.OUT_CORNER)
-			hud.show_banner("TIRO DE ESQUINA", 1.1)
 		"goal_kick":
 			MatchState.set_phase(MatchState.Phase.OUT_GOAL_KICK)
-			hud.show_banner("SAQUE DE META", 1.1)
 		"foul":
 			MatchState.set_phase(MatchState.Phase.OUT_FREE_KICK)
-			hud.show_banner("¡FALTA!  TIRO LIBRE", 1.3)
 		"penalty":
 			MatchState.set_phase(MatchState.Phase.OUT_FREE_KICK)
-			hud.show_banner("¡PENAL!", 1.5)
 		"offside":
 			MatchState.set_phase(MatchState.Phase.OUT_FREE_KICK)
-			hud.show_banner("¡FUERA DE JUEGO!", 1.3)
 		"indirect":
 			MatchState.set_phase(MatchState.Phase.OUT_FREE_KICK)
-			hud.show_banner("DOBLE TOQUE - TIRO LIBRE INDIRECTO", 1.4)
 
 func _execute_set_piece_restart() -> void:
 	for pl in players:

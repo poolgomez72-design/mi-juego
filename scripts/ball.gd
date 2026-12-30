@@ -255,6 +255,9 @@ func _physics_process(delta: float) -> void:
 		vel = step / maxf(delta, 0.001)
 		_roll_visual(vel, delta)
 		_update_shadow()
+		# Conduciendo: si el balon cruza la linea, tambien sale (menos en un saque o en manos del portero)
+		if is_active_play and hands <= 0.0 and not MatchRules.is_clock_stopped():
+			_check_carried_boundaries()
 		return
 
 	# Free-flight / rolling physics: 30 Hz WE3 velocity/spin/drag (func_8004BAA4) + smooth 60 Hz position step
@@ -445,6 +448,17 @@ func _collide_goal_net_and_adboards(pos: Vector3) -> Vector3:
 			vel.x = -vel.x * 0.5
 			vel.z *= 0.5
 	return pos
+
+func _check_carried_boundaries() -> void:
+	if MatchState.phase != MatchState.Phase.OPEN_PLAY:
+		return
+	var pos := global_position
+	if absf(pos.x) <= PitchBuilder.HALF_LEN + BALL_RADIUS and absf(pos.z) <= PitchBuilder.HALF_WID + BALL_RADIUS:
+		return
+	owner_player = null
+	vel = Vector3.ZERO
+	state = BallState.STOPPED
+	_check_pitch_boundaries(pos)
 
 func _check_pitch_boundaries(pos: Vector3) -> void:
 	# Goal detection: Home (team 0) attacks +X, Away (team 1) attacks -X

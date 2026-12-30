@@ -22,7 +22,7 @@ func _ready() -> void:
 	badge.add_child(UI.label("  EN VIVO  ", 16, UI.TEXT, 0.9))
 	_pin(badge, Control.PRESET_TOP_RIGHT, -140, 28, -28, 64)
 
-	var hint := UI.label("ENTER / J: siguiente     ESC: saltar intro", 13, Color(1, 1, 1, 0.65), 0.3)
+	var hint := UI.label("ENTER / Z: siguiente     ESC: saltar intro", 13, Color(1, 1, 1, 0.65), 0.3)
 	hint.add_theme_color_override("font_shadow_color", Color.BLACK)
 	_pin(hint, Control.PRESET_BOTTOM_RIGHT, -380, -30, -16, -8)
 

@@ -99,12 +99,13 @@
 
 | Action / Hành động | Keyboard / Phím |
 |---|---|
-| Move / Di chuyển | `W A S D` or Arrow Keys / Phím mũi tên |
-| Short Pass / Switch Player — Chuyền ngắn / Đổi người | `J` / `Z` |
-| Through Pass / Slide Tackle — Chọc khe / Xoạc bóng | `I` / `X` |
-| Shoot / Long Clear — Sút bóng / Phá bóng | `K` / `C` (hold to charge / giữ để nạp lực) |
-| Lob / Cross — Bấm bóng / Tạt cánh | `L` / `V` |
-| Sprint — Tăng tốc | `Shift` |
+| Moverse | Flechas |
+| Pase corto | `Z` |
+| Pase largo | `X` |
+| Pase en profundidad | `S` |
+| Disparo (mantener para cargar) | `A` |
+| Cambiar cursor | `Q` |
+| Esprintar | `W` |
 | Pause Match — Tạm dừng | `Esc` |
 | Mute / Unmute Audio — Tắt/Bật nhạc & khán giả | `M` |
 | Toggle Event Log — Bật/Tắt log sự kiện | `F12` |

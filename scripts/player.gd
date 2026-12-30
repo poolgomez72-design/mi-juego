@@ -67,6 +67,7 @@ var _sprint_speed: float = SPRINT_SPEED
 var _dribble_speed: float = DRIBBLE_SPEED
 var _accel: float = ACCEL
 var _stam_drain: float = 1.0
+var _accel_mul: float = 1.0
 var _kick_mul: float = 1.0
 var _tech_err_deg: float = 0.0
 
@@ -116,16 +117,19 @@ func apply_profile(rec: Dictionary, p_roster_slot: int = -1) -> void:
 	# 250 units = 1 m, 30 logic fps -> 0.12 m/s per unit. Port calibrates to a speed-7 player and keeps WE3 ratios.
 	var si := clampi(int(spd), 0, 9)
 	var ai := clampi(int(acc), 0, 9)
-	var speed_mul := float(53 + SPEED_TABLE[si]) / float(53 + SPEED_TABLE[7])
+	# Diferencias visibles: cada punto de velocidad = 7% (7 = normal)
+	var speed_mul := 1.0 + float(si - 7) * 0.07
 	var cond_table: Array[float] = [0.96, 0.98, 1.0, 1.025, 1.05]
 	var cond_mul: float = cond_table[clampi(GameData.team_condition[team_side], 0, 4)]
 	var accel_div := 18.0 - float(ACCEL_TABLE[ai])
-	_walk_speed = WALK_SPEED * cond_mul
+	_walk_speed = WALK_SPEED * speed_mul * cond_mul
 	_sprint_speed = SPRINT_SPEED * speed_mul * cond_mul
-	_dribble_speed = DRIBBLE_SPEED * (1.0 + (speed_mul - 1.0) * 0.8 + (tech - 6.0) * 0.006) * cond_mul
+	_dribble_speed = DRIBBLE_SPEED * (speed_mul + (tech - 6.0) * 0.02) * cond_mul
 	_accel = ACCEL * (18.0 / accel_div)
-	_stam_drain = 1.0 + (6.0 - sta) * 0.09
-	_kick_mul = 1.0 + (kp - 6.0) * 0.035
+	# Cada punto de aceleracion = 18% mas o menos de arranque (7 = normal)
+	_accel_mul = 1.0 + float(ai - 7) * 0.18
+	_stam_drain = 1.0 + (6.0 - sta) * 0.15
+	_kick_mul = 1.0 + (kp - 6.0) * 0.06
 	_tech_err_deg = maxf(0.0, 9.0 - tech) * 0.7
 
 ## WE3 func_80023078: below the stamina threshold max speed drops up to ~7% and acceleration divisor grows 18 -> 28.
@@ -816,14 +820,14 @@ func _motion_tick(dir: Vector3, cap_u: float, sprint: bool) -> void:
 		rotation.y = rotate_toward(rotation.y, target_yaw, 12.0 * ANG_U)
 		_move_yaw = rotate_toward(_move_yaw, target_yaw, 24.0 * ANG_U)
 		var cap := cap_u if (body_diff < 0.05 or diff < 33.0 * ANG_U) else minf(cap_u, 34.0)
-		_speed_u = minf(cap, _speed_u + cap * 0.25)
+		_speed_u = minf(cap, _speed_u + cap * 0.25 * _accel_mul)
 	else:
-		var div := maxf(2.0, 18.0 - float(ACCEL_TABLE[clampi(int(stats["acceleration"]), 0, 9)]) - 2.0)
+		var step := cap_u / 16.0 * _accel_mul
 		if diff < 33.0 * ANG_U:
 			# straight dash: heading may only swing 4 units/frame
 			rotation.y = rotate_toward(rotation.y, target_yaw, 4.0 * ANG_U)
 			_move_yaw = rotate_toward(_move_yaw, target_yaw, 4.0 * ANG_U)
-			_speed_u = clampf(_speed_u + cap_u / div, 30.0, cap_u)
+			_speed_u = clampf(_speed_u + step, minf(30.0, cap_u), cap_u)
 		elif diff >= 96.0 * ANG_U and _speed_u >= cap_u - 0.5:
 			# hard reversal at top speed -> anim 7 skid
 			_speed_u = maxf(0.0, _speed_u - 10.0)

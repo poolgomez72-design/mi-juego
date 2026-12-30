@@ -3,10 +3,6 @@ extends Node
 ## fuera de juego, doble toque, pase atras, ventaja y ocasion manifiesta de gol.
 ## Lo crea MatchManager; los demas lo consultan con las funciones estaticas.
 
-const GK_HOLD_LIMIT := 8.0        # Regla 12: mas de 8 s con las manos = corner rival
-const DELAY_GRACE := 3.0          # el arbitro tolera esto antes de iniciar la cuenta
-const DELAY_COUNT := 5.0          # cuenta regresiva de saque de banda / meta
-const AUTO_TAKE := 12.0           # los demas saques se ejecutan solos
 const WALL_DIST := 9.15
 
 static var current: Node = null
@@ -18,11 +14,9 @@ var restart_type: String = ""
 var taker: Player = null
 var spot: Vector3 = Vector3.ZERO
 var _restart_time: float = 0.0
-var _last_count: int = -1
 
 # Portero con el balon en las manos
 var holder: Player = null
-var _hold_time: float = 0.0
 
 # Toques
 var _offside_set: Array = []
@@ -51,6 +45,10 @@ func _exit_tree() -> void:
 
 static func is_dead_ball() -> bool:
 	return current != null and current.restart_type != ""
+
+## true mientras el balon no se ha sacado (saque pendiente o en manos del portero): el reloj no corre
+static func is_clock_stopped() -> bool:
+	return current != null and (current.restart_type != "" or current.holder != null)
 
 static func is_taker(p: Player) -> bool:
 	return is_dead_ball() and current.taker == p
@@ -114,8 +112,6 @@ func on_gain(p: Player) -> void:
 	_offside_set.clear()
 	var hands := p.role == Player.Role.GK and in_own_area(p) and _deliberate_team != p.team_side
 	holder = p if hands else null
-	_hold_time = 0.0
-	_last_count = -1
 	_deliberate_team = -1
 
 func _clear_after_touch(p: Player) -> void:
@@ -201,7 +197,6 @@ func foul(offender: Player, carrier: Player, severity: int) -> void:
 		_adv_spot = carrier.global_position
 		_adv_team = carrier.team_side
 		carrier.action_lock_timer = 0.0
-		mm.hud.show_banner("VENTAJA", 1.0)
 	else:
 		mm._on_out_of_bounds("foul", carrier.global_position, carrier.team_side)
 
@@ -252,7 +247,6 @@ func begin_restart(type: String, p: Player, pos: Vector3) -> void:
 	spot = pos
 	holder = null
 	_restart_time = 0.0
-	_last_count = -1
 	_offside_set.clear()
 	_double_touch = null
 	_no_goal_taker = null
@@ -433,26 +427,7 @@ func _process_restart(delta: float) -> void:
 			_restart_time = 0.0
 			_ai_take()
 		return
-	if restart_type in ["throw_in", "goal_kick"]:
-		var left := DELAY_GRACE + DELAY_COUNT - _restart_time
-		if left <= DELAY_COUNT and left > 0.0 and ceili(left) != _last_count:
-			_last_count = ceili(left)
-			mm.hud.show_banner("SACA YA...  %d" % _last_count, 0.9)
-		if left <= 0.0:
-			_punish_delay()
-	elif _restart_time >= AUTO_TAKE:
-		_ai_take()
-
-func _punish_delay() -> void:
-	var type := restart_type
-	var team := taker.team_side
-	var pos := spot
-	restart_type = ""
-	mm.ball.vel = Vector3.ZERO
-	if type == "throw_in":
-		mm._on_out_of_bounds("throw_in", pos, 1 - team)
-	else:
-		_corner_against(team, pos)
+	# Sin cuenta regresiva ni saque automatico: el jugador saca cuando quiera
 
 func _corner_against(team: int, pos: Vector3) -> void:
 	var goal_x := -PitchBuilder.HALF_LEN if team == 0 else PitchBuilder.HALF_LEN
@@ -475,17 +450,6 @@ func _process_holding(delta: float) -> void:
 	for p in mm.players:
 		if p.team_side != holder.team_side and not p.is_sent_off:
 			p.global_position = _keep_away(p.global_position, holder.global_position, 2.2)
-	_hold_time += delta
-	var left := GK_HOLD_LIMIT - _hold_time
-	if left <= 5.0 and left > 0.0 and ceili(left) != _last_count:
-		_last_count = ceili(left)
-		mm.hud.show_banner("PORTERO: SUELTA  %d" % _last_count, 0.9)
-	if left <= 0.0:
-		var team := holder.team_side
-		var pos := holder.global_position
-		holder = null
-		mm.ball.owner_player = null
-		_corner_against(team, pos)
 
 func _process_advantage(delta: float) -> void:
 	if _adv_time <= 0.0:
