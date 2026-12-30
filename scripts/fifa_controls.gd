@@ -451,7 +451,7 @@ func _pass(kind: String, mod: String, dir: Vector3, power: float) -> void:
 		vel.x *= 1.08
 		vel.z *= 1.08
 	else:
-		var arrive := 2.6 if through else lerpf(3.0, 6.5, power)
+		var arrive := 5.5 if through else lerpf(6.0, 9.0, power)      # pases firmes, como en FIFA
 		vel = kick_dir * p._solve_pass_speed(dist, arrive)
 
 	var offside := target != null and p._is_player_offside(target)

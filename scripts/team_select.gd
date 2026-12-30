@@ -54,6 +54,7 @@ func _ready() -> void:
 	root.add_child(_setup_page)
 
 	SoundFX.play_music("08SELECT")
+	_preload_models()
 	_kit_page = _build_kit_page()
 	root.add_child(_kit_page)
 	_kit_page.visible = false
@@ -383,6 +384,33 @@ func _build_card(side: int) -> Control:
 
 # ---------- Uniformes: capitan en 3D ----------
 
+## Carga en segundo plano los archivos pesados de los capitanes, para que
+## la pantalla de uniformes no se congele al abrirla.
+func _preload_models() -> void:
+	var paths: Array[String] = [
+		"res://assets/3d/players/messi_moderno/messi_moderno.glb",
+		"res://assets/3d/players/messi/arm_limpio.png",
+	]
+	for info in PlayerAnimCache.ANIM_MAP.values():
+		paths.append(info["path"])
+	for path in paths:
+		if ResourceLoader.exists(path) and not ResourceLoader.has_cached(path):
+			ResourceLoader.load_threaded_request(path)
+
+## Sin luces el modelo se ve como una silueta negra.
+func _add_lights(vp: SubViewport) -> void:
+	var env := Environment.new()
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.78, 0.85)
+	env.ambient_light_energy = 0.6
+	var world_env := WorldEnvironment.new()
+	world_env.environment = env
+	vp.add_child(world_env)
+	var key := DirectionalLight3D.new()
+	key.rotation_degrees = Vector3(-30.0, 25.0, 0.0)
+	key.light_energy = 1.0
+	vp.add_child(key)
+
 func _build_kit_page() -> Control:
 	var page := VBoxContainer.new()
 	page.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -404,15 +432,16 @@ func _build_kit_page() -> Control:
 		var vp := SubViewport.new()
 		vp.own_world_3d = true
 		vp.transparent_bg = true
-		vp.msaa_3d = Viewport.MSAA_4X
+		vp.msaa_3d = Viewport.MSAA_2X
 		holder.add_child(vp)
 		var cam := Camera3D.new()
 		cam.fov = 30.0
 		cam.position = Vector3(0.0, 1.0, 4.4)
 		vp.add_child(cam)
+		_add_lights(vp)
 		var captain := _centered("", 20, UI.TEXT, 1.0)
 		col.add_child(captain)
-		views.append({"col": col, "vp": vp, "captain": captain, "player": null})
+		views.append({"col": col, "vp": vp, "captain": captain, "player": null, "key": ""})
 
 	var kits := HBoxContainer.new()
 	kits.add_theme_constant_override("separation", 24)
@@ -467,7 +496,6 @@ func _show_kits() -> void:
 	_setup_page.visible = false
 	_kit_page.visible = true
 	_title.text = "UNIFORMES"
-	_clear_captains()
 	for side in range(2):
 		var view: Dictionary = _kit_views[side]
 		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
@@ -479,13 +507,29 @@ func _show_kits() -> void:
 		shirt.queue_redraw()
 		(view["head"] as Label).text = "UNIFORME " + ("LOCAL" if side == 0 else "VISITA")
 		(view["team"] as Label).text = "Por sortear" if unknown else str(GameData.get_team(tid).get("team_name", ""))
-		(view["captain"] as Label).text = ""
 		(view["sleeve_row"] as Button).disabled = unknown
 		_paint_sleeves(side)
-		if not unknown:
-			_spawn_captain(side, tid)
 	_wire_kits()
 	_kit_btn.grab_focus.call_deferred()
+	_load_captains()
+
+## Primero se dibuja la pantalla y despues entran los capitanes, uno por cuadro.
+func _load_captains() -> void:
+	for side in range(2):
+		await get_tree().process_frame
+		if not _kit_page.visible:
+			return
+		var view: Dictionary = _kit_views[side]
+		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
+		var unknown := side == 1 and GameData.game_mode in ["cup", "world_cup"]
+		var key := "" if unknown else "%d-%d" % [tid, _captain_index(tid)]
+		if view["player"] != null and view["key"] == key:
+			(view["player"] as Player).redress()
+			continue
+		_clear_captain(side)
+		if not unknown:
+			_spawn_captain(side, tid)
+			view["key"] = key
 
 func _long_sleeves(side: int) -> bool:
 	return GameData.home_long_sleeves if side == 0 else GameData.away_long_sleeves
@@ -506,12 +550,9 @@ func _toggle_sleeves(side: int) -> void:
 		GameData.away_long_sleeves = not GameData.away_long_sleeves
 	_paint_sleeves(side)
 	SoundFX.play_sfx("kick")
-	# Se vuelve a crear el capitan 3D para que se vea el cambio
-	var old: Node = _kit_views[side]["player"]
-	if old != null:
-		old.get_parent().remove_child(old)
-		old.queue_free()
-		_spawn_captain(side, GameData.home_team_id if side == 0 else GameData.away_team_id)
+	var player: Player = _kit_views[side]["player"]
+	if player != null:
+		player.redress()
 
 ## Flechas en la pantalla de uniformes: mangas local, mangas visita y botones de abajo.
 func _wire_kits() -> void:
@@ -561,11 +602,19 @@ func _spawn_captain(side: int, tid: int) -> void:
 	_kit_views[side]["player"] = player
 	(_kit_views[side]["captain"] as Label).text = "%d  %s" % [player.shirt_number, player.player_name]
 
+func _clear_captain(side: int) -> void:
+	var view: Dictionary = _kit_views[side]
+	if view["player"] != null:
+		var old: Node = view["player"]
+		old.get_parent().remove_child(old)
+		old.queue_free()
+		view["player"] = null
+	view["key"] = ""
+	(view["captain"] as Label).text = ""
+
 func _clear_captains() -> void:
-	for view in _kit_views:
-		if view["player"] != null:
-			(view["player"] as Node).queue_free()
-			view["player"] = null
+	for side in range(_kit_views.size()):
+		_clear_captain(side)
 
 # ---------- Paso 2: menu previo estilo FIFA ----------
 

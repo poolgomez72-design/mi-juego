@@ -9,11 +9,14 @@ signal out_of_bounds_detected(event_type: String, restart_pos: Vector3, restart_
 
 enum BallState { STOPPED, AIRBORNE, ROLLING, ATTACHED }
 
-const BALL_RADIUS := 0.16
+const BALL_RADIUS := 0.11       # balon talla 5 reglamentario: 22 cm de diametro
+const VISUAL_RADIUS := 0.12    # tamano en pantalla: apenas mayor para no perderlo desde la camara de TV
 const GRAVITY := 10.35   # 736 raw/frame^2 (func_8004BAA4 case 0): 2.875 u * 0.12 m/s per 30 Hz frame
 const GRAVITY_BY_TYPE := [10.35, 9.90, 11.25, 11.5875]   # func_8004BAA4: 0x2E0, 0x2C0, 0x320, 0x338
 const TICK := 1.0 / 30.0  # WE3 logic frame
-const DRAG_K := 6881.0    # ((s3*h)>>21)/7 expressed in m/s per frame: dv = s3*v/6881
+const DRAG_K := 4800.0    # resistencia del aire: dv = s3*v/4800 por cuadro (mas cercana a un balon real que la de PS1)
+const ROLL_DECEL := 1.2    # frenado fijo del cesped (m/s2)
+const ROLL_DRAG := 0.18    # frenado que crece con la velocidad (1/s)
 const GROUND_FRICTION := 1.65
 const AIR_DRAG := 0.28
 
@@ -32,6 +35,9 @@ var offside_target: Node3D = null
 var offside_defending_team: int = 0
 
 var _tick_acc: float = 0.0
+var _touch_phase: float = 0.0
+var _spin_axis := Vector3.RIGHT
+var _spin_speed: float = 0.0
 var flight_frames: int = 0   # WE3 scratch+0x31C: logic frames since the ball was last touched
 var _mesh_node: MeshInstance3D
 var _shadow_node: MeshInstance3D
@@ -46,6 +52,8 @@ func _build_visuals() -> void:
 	var obj_res: Variant = load("res://assets/3d/ball.obj")
 	if obj_res is Mesh:
 		_mesh_node.mesh = obj_res
+		# El modelo original mide 16 cm de radio; se ajusta al tamano real
+		_mesh_node.scale = Vector3.ONE * (VISUAL_RADIUS / (obj_res as Mesh).get_aabb().size.y * 2.0)
 	else:
 		var sphere := SphereMesh.new()
 		sphere.radius = BALL_RADIUS
@@ -68,7 +76,7 @@ func _build_visuals() -> void:
 	_shadow_node = MeshInstance3D.new()
 	_shadow_node.name = "BallShadow"
 	var qm := QuadMesh.new()
-	qm.size = Vector2(BALL_RADIUS * 2.8, BALL_RADIUS * 2.8)
+	qm.size = Vector2(BALL_RADIUS * 3.6, BALL_RADIUS * 3.6)
 	_shadow_node.mesh = qm
 	var sh_mat := StandardMaterial3D.new()
 	sh_mat.albedo_texture = PlayerAnimCache.get_shadow_texture()
@@ -152,7 +160,7 @@ func predict_landing_point(max_steps: int = 45) -> Vector3:
 			sim_vel.y -= s3 * sim_vel.y / (DRAG_K * 4.0)
 			sim_vel.y -= GRAVITY * TICK
 		else:
-			var nh2 := maxf(0.0, h * (1.0 - 1.0 / 64.0) - h * h / DRAG_K)
+			var nh2 := roll_step(h)
 			if h > 0.0:
 				sim_vel.x *= nh2 / h
 				sim_vel.z *= nh2 / h
@@ -183,7 +191,7 @@ func position_after(frames: int) -> Vector3:
 			v.y -= s3 * v.y / (DRAG_K * 4.0)
 			v.y -= GRAVITY * TICK
 		else:
-			var nh2 := maxf(0.0, h * (1.0 - 1.0 / 64.0) - h * h / DRAG_K)
+			var nh2 := roll_step(h)
 			if h > 0.0:
 				v.x *= nh2 / h
 				v.z *= nh2 / h
@@ -198,6 +206,10 @@ func position_after(frames: int) -> Vector3:
 				v.y = 0.0
 	return p
 
+## Velocidad horizontal tras un cuadro (1/30 s) rodando.
+static func roll_step(h: float) -> float:
+	return maxf(0.0, h - (ROLL_DECEL + ROLL_DRAG * h) * TICK - h * h / 6881.0)
+
 ## Distance (m) a ground ball rolls from speed v0 until it slows to v_min (authentic WE3 rolling friction).
 static func roll_distance(v0: float, v_min: float) -> float:
 	var v := v0
@@ -205,7 +217,7 @@ static func roll_distance(v0: float, v_min: float) -> float:
 	var n := 0
 	while v > v_min and n < 400:
 		d += v * (1.0 / 30.0)
-		v = v * (1.0 - 1.0 / 64.0) - v * v / 6881.0
+		v = roll_step(v)
 		n += 1
 	return d
 
@@ -222,7 +234,11 @@ func _physics_process(delta: float) -> void:
 		fwd = fwd.normalized()
 		var p_speed := Vector2(owner_player.vel.x, owner_player.vel.z).length() if "vel" in owner_player else 0.0
 		# func_80031024: keep ball 0x40..0x80 (0.256..0.512m) in front; snap immediately if behind or >0.384m off-axis
-		var lead_dist := lerpf(0.36, 0.62, clampf(p_speed / 7.8, 0.0, 1.0))
+		var run := clampf(p_speed / 7.8, 0.0, 1.0)
+		var lead_dist := lerpf(0.34, 0.58, run)
+		# Conduccion por toques: el balon se adelanta y el jugador lo vuelve a alcanzar
+		_touch_phase = fmod(_touch_phase + p_speed * delta / 2.4, 1.0)
+		lead_dist += sin(_touch_phase * PI) * 0.22 * run * run
 		var target_pos := owner_player.global_position + fwd * lead_dist
 		target_pos.y = BALL_RADIUS
 		var hands := MatchRules.hand_height(owner_player)
@@ -254,8 +270,8 @@ func _physics_process(delta: float) -> void:
 		if in_air:
 			state = BallState.AIRBORNE
 			# func_8004BAA4 lines 73-79: discrete 1.40625 deg heading turn every _spin_period frames
-			if h > 0.1 and _spin_period > 0 and (flight_frames % _spin_period) == 0:
-				var hv := Vector2(vel.x, vel.z).rotated(_spin_dir * deg_to_rad(1.40625))
+			if h > 0.1 and _spin_period > 0:      # curva continua, sin escalones
+				var hv := Vector2(vel.x, vel.z).rotated(_spin_dir * deg_to_rad(1.40625) / _spin_period)
 				vel.x = hv.x
 				vel.z = hv.y
 			var g: float = GRAVITY_BY_TYPE[clampi(flight_type, 0, 3)]
@@ -272,8 +288,8 @@ func _physics_process(delta: float) -> void:
 			vel.y = 0.0
 			angular_spin_y = 0.0
 			_spin_period = 0
-			# rolling: h -= h>>6 ; h -= ((h*h)>>21)/7
-			var nh2 := maxf(0.0, h * (1.0 - 1.0 / 64.0) - h * h / DRAG_K)
+			# rodando: el cesped frena de forma casi constante y algo mas si va rapido
+			var nh2 := roll_step(h)
 			if h > 0.0:
 				vel.x *= nh2 / h
 				vel.z *= nh2 / h
@@ -284,7 +300,11 @@ func _physics_process(delta: float) -> void:
 			else:
 				state = BallState.ROLLING
 
-	pos += vel * delta
+	# Avanza en tramos de 8 cm para que un remate fuerte no atraviese el poste
+	var parts := clampi(int(ceil(vel.length() * delta / 0.08)), 1, 12)
+	for i in range(parts):
+		pos += vel * (delta / parts)
+		pos = _collide_goalposts(pos)
 	if pos.y <= BALL_RADIUS and state == BallState.AIRBORNE and vel.y < 0.0:
 		# Ground contact: func_8004BAA4 lines 104-163 bounce damping by flight_type
 		pos.y = BALL_RADIUS
@@ -323,7 +343,6 @@ func _physics_process(delta: float) -> void:
 		vel.y = 0.0
 
 	# Goalpost, crossbar, goal-net & perimeter adboard collisions (func_800A8F3C)
-	pos = _collide_goalposts(pos)
 	pos = _collide_goal_net_and_adboards(pos)
 
 	global_position = pos
@@ -338,10 +357,17 @@ func _roll_visual(v: Vector3, delta: float) -> void:
 		return
 	var horiz := Vector3(v.x, 0.0, v.z)
 	var speed := horiz.length()
-	if speed > 0.05:
-		var axis := Vector3.UP.cross(horiz.normalized()).normalized()
-		if axis.length_squared() > 0.01:
-			_mesh_node.rotate(axis, (speed / BALL_RADIUS) * delta)
+	if state == BallState.AIRBORNE and owner_player == null:
+		# En el aire conserva el giro que llevaba y suma el efecto lateral
+		if absf(angular_spin_y) > 0.05:
+			_mesh_node.rotate(Vector3.UP, angular_spin_y * 6.0 * delta)
+	else:
+		# Rodando gira exactamente lo que avanza
+		if speed > 0.05:
+			_spin_axis = Vector3.UP.cross(horiz / speed).normalized()
+		_spin_speed = speed / BALL_RADIUS
+	if _spin_speed > 0.1:
+		_mesh_node.rotate(_spin_axis, minf(_spin_speed, 40.0) * delta)
 
 func _update_shadow() -> void:
 	if _shadow_node == null:

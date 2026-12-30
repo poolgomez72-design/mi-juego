@@ -7,6 +7,7 @@ enum Role { GK, DF, MF, FW }
 signal pass_played(passer: Player, target: Player)
 const FifaControls := preload("res://scripts/fifa_controls.gd")
 const MatchRules := preload("res://scripts/match_rules.gd")
+const TeamAI := preload("res://scripts/team_ai.gd")
 
 const WALK_SPEED := 5.76     # 48 units: WE3 run cap (func_80048AD8)
 const SPRINT_SPEED := 7.44    # 62 units = 0x35 + SPEED_TABLE[7] (func_80023078)
@@ -198,8 +199,16 @@ func _apply_skin(root: Node3D) -> void:
 			(part as MeshInstance3D).mesh = null
 	var model := (load("res://assets/3d/players/messi_moderno/messi_moderno.glb") as PackedScene).instantiate()
 	root.add_child(model)
+	_skin = model
 	_dress(model)
 	model.add_child(preload("res://scripts/messi_moderno.gd").new())
+
+var _skin: Node
+
+## Vuelve a vestir el modelo ya creado (p. ej. al cambiar las mangas), sin recargarlo.
+func redress() -> void:
+	if _skin != null:
+		_dress(_skin)
 
 ## Cambia la ropa (color del equipo y dorsal) y los brazos (sin tatuaje, manga larga si toca).
 func _dress(model: Node) -> void:
@@ -302,14 +311,8 @@ func _build_indicators() -> void:
 		_shadow_mesh.add_child(q_mi)
 	add_child(_shadow_mesh)
 
-	# Controlled player ring
+	# Marcador del jugador que manejas: solo el triangulo sobre la cabeza y el nombre (sin circulo en el piso)
 	_ring_mesh = MeshInstance3D.new()
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.44
-	torus.outer_radius = 0.56
-	torus.rings = 16
-	torus.ring_segments = 12
-	_ring_mesh.mesh = torus
 	var r_mat := StandardMaterial3D.new()
 	r_mat.albedo_color = Color(0.15, 0.92, 1.0) if team_side == 0 else Color(1.0, 0.35, 0.25)
 	r_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -519,10 +522,14 @@ func _process_ai(delta: float) -> void:
 		_ai_hold_timer += delta
 		# Decision scoring: Shoot (only in good angle), Cross (only if teammate in box), Pass to real open teammate, or Dribble
 		var dist_to_goal := global_position.distance_to(opp_goal)
-		if dist_to_goal < (20.0 + float(stats["offense"])) and absf(global_position.z) < 18.0:
-			# Aim toward far corner away from opponent GK
-			var corner_mag := randf_range(1.8, 3.3)
-			var corner_z := -corner_mag if global_position.z >= 0.0 else corner_mag
+		# Remata si esta cerca, o desde fuera del area solo con el camino despejado
+		var close_shot := dist_to_goal < 17.0 and absf(global_position.z) < 14.0
+		var long_shot := dist_to_goal < (19.0 + float(stats["offense"])) and absf(global_position.z) < 16.0 and _ai_hold_timer > 0.2 and _shot_lane_clear(opp_goal)
+		if close_shot or long_shot:
+			# Al palo que el portero deja mas libre
+			var keeper := _find_keeper(1 - team_side)
+			var keeper_z := keeper.global_position.z if keeper != null else global_position.z
+			var corner_z := randf_range(2.0, 3.3) * (-1.0 if keeper_z >= 0.0 else 1.0)
 			var aim_pt := Vector3(attack_dir * PitchBuilder.HALF_LEN, 0.0, corner_z)
 			_perform_shoot((aim_pt - global_position).normalized(), randf_range(0.62, 0.92), true)
 			_ai_hold_timer = 0.0
@@ -553,24 +560,27 @@ func _process_ai(delta: float) -> void:
 				_ai_hold_timer = 0.0
 				return
 
-		# Avoid instant hot-potato passing: hold/dribble >=0.38s unless under immediate pressure (<2.6m)
-		var urgent_pass := opp_dist < 2.6
-		var can_pass := urgent_pass or _ai_hold_timer >= 0.38
-		var should_pass := opp_dist < 5.5 or (role == Role.DF and opp_dist < 8.5)
-		if can_pass and (should_pass or (role != Role.FW and _ai_hold_timer >= 0.85)):
+		# Pasa cuando lo aprietan, o cuando hay un companero claramente mejor colocado
+		var pressed := opp_dist < 1.8
+		var space := _space_ahead(attack_dir)
+		var open_ahead := space > 6.0
+		var forward_zone := global_position.x * attack_dir > 8.0
+		# Primero controla y encara; no la suelta apenas la toca
+		if _ai_hold_timer >= (0.45 if pressed else 0.6):
 			var open_mate := _find_best_open_teammate(attack_dir)
 			if open_mate != null:
-				var mate_ahead := (open_mate.global_position.x - global_position.x) * attack_dir > 5.0
-				if urgent_pass or should_pass or mate_ahead:
-					var use_through := open_mate.role == Role.FW and (open_mate.global_position.x * attack_dir) > (global_position.x * attack_dir) + 4.0
-					_kick_pass_to_target(open_mate, use_through, false)
+				var gain := (open_mate.global_position.x - global_position.x) * attack_dir
+				var wanted := gain > (12.0 if open_ahead else 5.0) or (pressed and space < 3.5 and gain > (-6.0 if forward_zone else -14.0)) or _ai_hold_timer >= (3.5 if forward_zone else 2.0)
+				if wanted:
+					var use_through := gain > 5.0 and open_mate.vel.x * attack_dir > 2.5
+					var long_ball := not _is_pass_lane_clear(global_position, open_mate.global_position) and global_position.distance_to(open_mate.global_position) > 18.0
+					_kick_pass_to_target(open_mate, use_through, long_ball)
 					_ai_hold_timer = 0.0
 					return
-			else:
+			elif pressed:
 				var wing_mate := _find_wing_switch_target(attack_dir)
 				if wing_mate != null:
-					var w_dist := global_position.distance_to(wing_mate.global_position)
-					_kick_pass_to_target(wing_mate, false, w_dist > 20.0)
+					_kick_pass_to_target(wing_mate, false, global_position.distance_to(wing_mate.global_position) > 20.0)
 					_ai_hold_timer = 0.0
 					return
 
@@ -597,7 +607,7 @@ func _process_ai(delta: float) -> void:
 					best_dir = cand
 			dir = best_dir
 		# Open space ahead -> sprint-dribble (knock-on pace); pressured -> controlled dribble
-		if opp_dist > 3.4 and stamina > 25.0:
+		if (opp_dist > 3.4 or _space_ahead(attack_dir) > 4.0) and stamina > 25.0:
 			_step_motion(dir, _sprint_speed * 0.9 * _fat_spd(), true, delta)
 		else:
 			_step_motion(dir, _dribble_speed * _fat_spd(), false, delta)
@@ -605,70 +615,17 @@ func _process_ai(delta: float) -> void:
 
 	_ai_hold_timer = 0.0
 
-	# Off-ball AI (role-aware + WE3 func_800807F0 path-cutting + func_800691A8 tactical shift & offside pull)
-	var team_has_ball: bool = _ball.owner_player != null and (_ball.owner_player as Player).team_side == team_side
-	var team_in_attack: bool = team_has_ball or (_ball.owner_player == null and _ball.last_touch_team == team_side)
-	var tactic_lvl := GameData.home_tactic_level if team_side == 0 else GameData.away_tactic_level
-	var offside_trap := GameData.home_offside_trap if team_side == 0 else GameData.away_offside_trap
-	var tactic_shift := (-3.072 if tactic_lvl == 0 else (6.144 if tactic_lvl == 2 else 3.072)) * attack_dir
-	var target_pos := home_anchor
-
+	# Sin balon: el cerebro de equipo (team_ai.gd) decide el papel de cada uno
+	var order := TeamAI.order_for(self)
+	var target_pos: Vector3 = order.get("pos", home_anchor)
+	var hurry: bool = order.get("sprint", false)
 	if _ball.owner_player == null and fifa.receive_timer > 0.0:
+		hurry = true
 		target_pos = fifa._intercept_point()
-	elif _ball.owner_player == null and _is_closest_presser():
-		target_pos = _ball.predict_landing_point(20)
-	elif team_in_attack:
-		var offside_lim := _get_offside_line_x(attack_dir)
-		match role:
-			Role.DF:
-				var df_min_x := -PitchBuilder.HALF_LEN + 6.0 if attack_dir > 0.0 else -6.0
-				var df_max_x := 6.0 if attack_dir > 0.0 else PitchBuilder.HALF_LEN - 6.0
-				target_pos.x = clampf(lerpf(home_anchor.x, _ball.global_position.x - attack_dir * 16.0, 0.45) + tactic_shift * 0.5, df_min_x, df_max_x)
-				target_pos.z = lerpf(home_anchor.z, _ball.global_position.z, 0.25)
-			Role.MF:
-				target_pos.x = clampf(lerpf(home_anchor.x, _ball.global_position.x + attack_dir * 17.0, 0.6) + tactic_shift, -PitchBuilder.HALF_LEN + 8.0, PitchBuilder.HALF_LEN - 14.0)
-				target_pos.z = lerpf(home_anchor.z, _ball.global_position.z, 0.35)
-			Role.FW:
-				# Attack space behind midfield while staying onside (func_800691A8)
-				var desired_x := lerpf(home_anchor.x, _ball.global_position.x + attack_dir * 28.0, 0.85) + tactic_shift
-				if attack_dir > 0.0:
-					target_pos.x = clampf(minf(desired_x, offside_lim - 1.2), -PitchBuilder.HALF_LEN + 10.0, PitchBuilder.HALF_LEN - 6.0)
-				else:
-					target_pos.x = clampf(maxf(desired_x, offside_lim + 1.2), -PitchBuilder.HALF_LEN + 6.0, PitchBuilder.HALF_LEN - 10.0)
-				target_pos.z = home_anchor.z * 0.85
-				# func_800691A8 case 5: spread wide opposite the ball-carrier's flank
-				if _ball.owner_player != null and signf(target_pos.z) == signf(_ball.owner_player.global_position.z) and absf(target_pos.z) > 4.0:
-					target_pos.z = -target_pos.z
-	else:
-		if _is_closest_presser() and not MatchRules.is_holding(_ball.owner_player as Player):
-			if _ball.owner_player != null:
-				var carrier := _ball.owner_player as Player
-				var dist_to_carrier := global_position.distance_to(carrier.global_position)
-				if dist_to_carrier > 3.2:
-					# WE3 func_800807F0.c: cut off lane ~2.05m ahead when chasing from distance
-					var carrier_fwd := -carrier.global_transform.basis.z
-					carrier_fwd.y = 0.0
-					target_pos = carrier.global_position + carrier_fwd.normalized() * 2.05
-				else:
-					# Close directly onto the ball to challenge/steal!
-					target_pos = _ball.global_position
-			else:
-				target_pos = _ball.predict_landing_point(20)
-		elif FifaControls.second_press[team_side] and _ball.owner_player != null and _is_second_presser():
-			target_pos = _ball.global_position
-		else:
-			# Defensive shape by role (+ offside trap step-up for DF)
-			var shift_ratio := 0.28 if role == Role.DF else 0.42
-			target_pos.x = lerpf(home_anchor.x, _ball.global_position.x - attack_dir * 10.0, shift_ratio)
-			if role == Role.DF and offside_trap:
-				target_pos.x += attack_dir * 5.5
-			if role == Role.DF:
-				# Keep DF behind the ball when defending
-				if attack_dir > 0.0:
-					target_pos.x = minf(target_pos.x, _ball.global_position.x - 4.0)
-				else:
-					target_pos.x = maxf(target_pos.x, _ball.global_position.x + 4.0)
-			target_pos.z = lerpf(home_anchor.z, _ball.global_position.z, 0.35)
+	elif _ball.owner_player != null and FifaControls.second_press[team_side] and _is_second_presser():
+		hurry = true
+		target_pos = _ball.global_position
+	var chasing := TeamAI.is_chaser(self)
 
 	# Pass-lane avoidance (func_8003172C.c): sidestep +-90 deg if teammate's fast pass is crossing close
 	if _ball.owner_player == null and _ball.last_touch_team == team_side and _ball.vel.length() > 7.5:
@@ -676,7 +633,7 @@ func _process_ai(delta: float) -> void:
 		to_me.y = 0.0
 		if to_me.length() < 4.1 and to_me.length() > 0.4:
 			var bdir := Vector3(_ball.vel.x, 0.0, _ball.vel.z).normalized()
-			if bdir.dot(to_me.normalized()) > 0.85 and not _is_closest_presser():
+			if bdir.dot(to_me.normalized()) > 0.85 and not chasing and fifa.receive_timer <= 0.0:
 				var side_vec := Vector3(-bdir.z, 0.0, bdir.x)
 				var sign_s := 1.0 if side_vec.dot(to_me) >= 0.0 else -1.0
 				target_pos = global_position + side_vec * (sign_s * 1.5)
@@ -693,10 +650,14 @@ func _process_ai(delta: float) -> void:
 	var to_target := target_pos - global_position
 	to_target.y = 0.0
 	var diff_mult: float = [0.82, 0.95, 1.06][clampi(GameData.ai_difficulty, 0, 2)]
-	if to_target.length() > 0.6:
+	if to_target.length() > (0.25 if chasing else 0.7):
 		var dir := to_target.normalized()
-		var hurry := _is_closest_presser() or fifa.receive_timer > 0.0 or (FifaControls.second_press[team_side] and _is_second_presser())
-		var spd: float = ((_sprint_speed * _fat_spd()) * 0.90 if hurry else (_walk_speed * _fat_spd()) * 0.92) * diff_mult
+		if stamina < 20.0 and not chasing:
+			hurry = false
+		var spd: float = (_sprint_speed * _fat_spd() * 0.93 if hurry else _walk_speed * _fat_spd() * 0.85) * diff_mult
+		# Frena al llegar a su sitio para no pasarse
+		if not chasing:
+			spd *= clampf(to_target.length() / 2.5, 0.45, 1.0)
 		_step_motion(dir, spd, spd > (_walk_speed * _fat_spd()) * 1.04, delta)
 	else:
 		_step_motion(Vector3.ZERO, 0.0, false, delta)
@@ -736,29 +697,74 @@ func _process_gk_ai(delta: float) -> void:
 	if not ((_ball.owner_player == null) and ((_ball.vel.x * inward) < -9.0)):
 		_gk_diving = false
 	# WE3 func_8008F2DC keeper dive: reacts >= 8 frames after the kick, aims at the ball position 7 frames ahead
-	var shot_coming := (_ball.owner_player == null) and ((_ball.vel.x * inward) < -5.76) and absf(ball_pos.x - own_goal_x) < 24.0 and _ball.last_touch_team != team_side
-	if shot_coming and _gk_dive_t < 0.0 and _ball.flight_frames >= GK_REACT_FRAMES:
-		var aim := _ball.position_after(GK_DIVE_FRAMES)
-		var gap := Vector2(aim.x - global_position.x, aim.z - global_position.z).length()
-		var in_mouth := absf(aim.z) < PitchBuilder.GOAL_HALF_W + 1.2 and (aim.x - own_goal_x) * inward < 2.5 and aim.y < 2.6
-		if in_mouth and gap <= GK_DIVE_BASE + 0.10 * float(stats["defense"]):
-			_gk_start_dive(aim)
-			return
+	var shot_coming := (_ball.owner_player == null) and ((_ball.vel.x * inward) < -5.76) and absf(ball_pos.x - own_goal_x) < 30.0 and _ball.last_touch_team != team_side
+	var reach := GK_DIVE_BASE + 0.10 * float(stats["defense"])
+	if shot_coming:
+		# Por donde va a pasar el balon a la altura del portero
+		var time_to_me := (ball_pos.x - global_position.x) * inward / maxf(-_ball.vel.x * inward, 0.1)
+		var cross_z := ball_pos.z + _ball.vel.z * clampf(time_to_me, 0.0, 2.0)
+		if _gk_dive_t < 0.0 and _ball.flight_frames >= GK_REACT_FRAMES:
+			var aim := _ball.position_after(GK_DIVE_FRAMES)
+			var gap := Vector2(aim.x - global_position.x, aim.z - global_position.z).length()
+			var in_mouth := absf(aim.z) < PitchBuilder.GOAL_HALF_W + 1.2 and (aim.x - own_goal_x) * inward < 2.5 and aim.y < 2.6
+			if in_mouth and gap <= reach:
+				_gk_start_dive(aim)
+				return
+			# No llega, pero igual se estira: nunca se queda mirando el balon
+			var at_line := absf(cross_z) < PitchBuilder.GOAL_HALF_W + 0.6
+			if at_line and time_to_me < GK_DIVE_FRAMES * LOGIC_DT and time_to_me > 0.0:
+				var side_step := Vector3(global_position.x, aim.y, global_position.z + clampf(cross_z - global_position.z, -reach, reach))
+				_gk_start_dive(side_step)
+				_gk_stretch_only = true      # estirada sin llegar: es gol
+				return
+		# Acompana el tiro con un paso, sin adivinar del todo el palo
+		if _ball.flight_frames >= GK_REACT_FRAMES and absf(cross_z) < PitchBuilder.GOAL_HALF_W + 1.0:
+			target.z = clampf(lerpf(target.z, cross_z, 0.4), -3.4, 3.4)
 
-	# Rush out on human GK Rush command (holding pass_through) or when ball is loose inside the 18-yard box
+	var carrier := _ball.owner_player as Player
+	# Mano a mano: sale a achicar si no queda ningun defensa entre el rival y el arco
+	if carrier != null and carrier.team_side != team_side:
+		var carrier_dist := carrier.global_position.distance_to(goal_center)
+		if carrier_dist < 22.0 and absf(carrier.global_position.z) < 14.0 and _is_one_on_one(carrier, goal_center):
+			target = goal_center + (carrier.global_position - goal_center).normalized() * clampf(carrier_dist - 2.0, 1.5, 9.0)
+
+	# Sale a por el balon suelto en el area solo si llega antes que el rival
 	var rush_cmd := MatchState.gk_rush[team_side] and _ball.owner_player != self
-	if rush_cmd or (_ball.owner_player == null and absf(ball_pos.x - own_goal_x) < 14.0 and absf(ball_pos.z) < 12.0):
+	var claim := false
+	if _ball.owner_player == null and not shot_coming:
+		var spot := _ball.position_after(12)
+		if absf(spot.x - own_goal_x) < 16.0 and absf(spot.z) < 18.0:
+			var rival := _find_nearest_opponent(spot)
+			claim = rival == null or global_position.distance_to(spot) < rival.global_position.distance_to(spot) + 1.0
+			if claim:
+				target = spot
+	if rush_cmd:
 		target = ball_pos
 
 	var to_t := target - global_position
 	to_t.y = 0.0
 	if to_t.length() > 0.2:
 		var dir := to_t.normalized()
-		var spd := (_sprint_speed * _fat_spd()) * (1.0 if rush_cmd else 0.95) if (shot_coming or rush_cmd) else (_walk_speed * _fat_spd()) * 1.05
+		var fast := shot_coming or rush_cmd or claim or to_t.length() > 3.0
+		var spd: float = (_sprint_speed * _fat_spd()) * (1.0 if rush_cmd else 0.95) if fast else (_walk_speed * _fat_spd()) * 1.05
 		_step_motion(dir, spd, spd > (_walk_speed * _fat_spd()) * 1.04, delta)
 	else:
 		_step_motion(Vector3.ZERO, 0.0, false, delta)
 	_face_direction((ball_pos - global_position).normalized(), delta)
+
+func _is_one_on_one(carrier: Player, goal: Vector3) -> bool:
+	var to_goal := goal - carrier.global_position
+	to_goal.y = 0.0
+	var length := to_goal.length()
+	var dir := to_goal / maxf(length, 0.1)
+	for p in _all_players:
+		if p.team_side == team_side and p.role != Role.GK and not p.is_sent_off:
+			var rel := p.global_position - carrier.global_position
+			rel.y = 0.0
+			var ahead := rel.dot(dir)
+			if ahead > -0.5 and ahead < length and (rel - dir * ahead).length() < 2.5:
+				return false
+	return true
 
 const LOGIC_DT := 1.0 / 30.0       # WE3 logic frame
 const U2MS := 0.12                 # 1 speed unit/frame = 0.004 m * 30 fps
@@ -829,7 +835,10 @@ func _motion_tick(dir: Vector3, cap_u: float, sprint: bool) -> void:
 
 var _gk_jump_height: float = 0.0
 
+var _gk_stretch_only := false
+
 func _gk_start_dive(aim: Vector3) -> void:
+	_gk_stretch_only = false
 	_gk_dive_aim = aim
 	_gk_dive_t = 0.0
 	_gk_jump_height = clampf(aim.y - 1.25, 0.25, 0.85) if aim.y >= 1.45 else 0.0
@@ -853,7 +862,7 @@ func _gk_dive_finish() -> void:
 	var d2 := Vector2(_ball.global_position.x - global_position.x, _ball.global_position.z - global_position.z).length()
 	# func_8008CAB8: GK height_cm scales vertical/lateral save reach
 	var h_bonus := clampf((float(height_cm) - 178.0) * 0.008, -0.06, 0.16)
-	if d2 < (GK_TOUCH_RADIUS + h_bonus) and _ball.global_position.y < (2.55 + h_bonus):
+	if not _gk_stretch_only and d2 < (GK_TOUCH_RADIUS + h_bonus) and _ball.global_position.y < (2.55 + h_bonus):
 		_gk_touch_ball()
 	else:
 		action_lock_timer = 0.55   # beaten: lies on the ground
@@ -924,6 +933,40 @@ func _is_second_presser() -> bool:
 				closer += 1
 	return closer == 1
 
+func _find_keeper(side: int) -> Player:
+	for p in _all_players:
+		if p.team_side == side and p.role == Role.GK and not p.is_sent_off:
+			return p
+	return null
+
+## Sin defensas estorbando en los primeros metros del disparo.
+func _space_ahead(attack_dir: float) -> float:
+	var goal := Vector3(attack_dir * PitchBuilder.HALF_LEN, 0.0, 0.0)
+	var dir := (goal - global_position).normalized()
+	var best := 30.0
+	for p in _all_players:
+		if p.team_side != team_side and not p.is_sent_off:
+			var rel := p.global_position - global_position
+			rel.y = 0.0
+			var ahead := rel.dot(dir)
+			if ahead > 0.0 and (rel - dir * ahead).length() < 2.0 + ahead * 0.35:
+				best = minf(best, ahead)
+	return best
+
+## Sin defensas estorbando en los primeros metros del disparo.
+func _shot_lane_clear(goal: Vector3) -> bool:
+	var to_goal := goal - global_position
+	to_goal.y = 0.0
+	var dir := to_goal.normalized()
+	for p in _all_players:
+		if p.team_side != team_side and p.role != Role.GK and not p.is_sent_off:
+			var rel := p.global_position - global_position
+			rel.y = 0.0
+			var ahead := rel.dot(dir)
+			if ahead > 0.3 and ahead < 9.0 and (rel - dir * ahead).length() < 1.4:
+				return false
+	return true
+
 func _find_nearest_opponent(from_pos: Vector3) -> Player:
 	# WE3 func_800494C0.c: track closest_1 and closest_2 backup if closest_1 is busy/tackling
 	var best: Player = null
@@ -960,7 +1003,7 @@ func _find_best_open_teammate(attack_dir: float) -> Player:
 		var forward_gain := (pred_pos.x - global_position.x) * attack_dir
 		var opp := _find_nearest_opponent(pred_pos)
 		var space := opp.global_position.distance_to(pred_pos) if opp != null else 15.0
-		var lane_bonus := 4.0 if _is_pass_lane_clear(global_position, pred_pos) else -8.0
+		var lane_bonus := 4.0 if _is_pass_lane_clear(global_position, pred_pos) else -14.0
 		# func_80066414: bonus if teammate is inside +/-0x28 (56.25 deg) facing cone and clear of defender cone ahead
 		var to_mate := (p.global_position - global_position)
 		to_mate.y = 0.0
@@ -969,8 +1012,9 @@ func _find_best_open_teammate(attack_dir: float) -> Player:
 		var in_cone := fwd_vec.length_squared() > 0.01 and to_mate.length_squared() > 0.01 and fwd_vec.normalized().dot(to_mate.normalized()) >= cos(deg_to_rad(56.25))
 		var cone_bonus := 1.6 if in_cone else -0.8
 		# In the attacking half, progression matters more than safety (AI pushes into the box)
-		var fwd_w := 0.55 if (global_position.x * attack_dir) > 8.0 else 0.25
-		var score := forward_gain * fwd_w + minf(space, 12.0) * 0.6 - dist * 0.12 + lane_bonus + cone_bonus
+		var fwd_w := 0.75 if (global_position.x * attack_dir) > 8.0 else 0.5
+		var run_bonus := clampf(p.vel.x * attack_dir, 0.0, 7.0) * 0.45
+		var score := forward_gain * fwd_w + run_bonus + minf(space, 12.0) * 0.9 - dist * 0.22 + lane_bonus + cone_bonus - (6.0 if space < 2.5 else 0.0)
 		if score > best_score:
 			best_score = score
 			best = p
@@ -1016,7 +1060,7 @@ func _is_pass_lane_clear(from_pos: Vector3, to_pos: Vector3) -> bool:
 			var proj := rel.dot(seg_dir)
 			if proj > 1.0 and proj < seg_len - 1.0:
 				var perp := (rel - seg_dir * proj).length()
-				if perp < 1.8:
+				if perp < 1.2 + proj * 0.12:      # mientras mas lejos, mas tiempo tiene de cortarlo
 					return false
 	return true
 
@@ -1047,7 +1091,7 @@ func _solve_pass_speed(dist_m: float, min_arrival_spd: float, target: Player = n
 			var steps := 0
 			while sim_d < dist_m and sim_v > 0.25 and steps < 180:
 				sim_d += sim_v * LOGIC_DT
-				sim_v *= 63.0 / 64.0
+				sim_v = Ball.roll_step(sim_v)
 				steps += 1
 			var rec_spd := maxf(target._sprint_speed, 4.5)
 			var lead_d := (target.vel * (steps * LOGIC_DT)).length()
@@ -1060,18 +1104,18 @@ func _solve_pass_speed(dist_m: float, min_arrival_spd: float, target: Player = n
 func _lob_velocity(dir: Vector3, dist_m: float) -> Vector3:
 	var t := clampf(dist_m / 12.5, 0.9, 2.7)
 	var vy := Ball.GRAVITY * t * 0.5
-	var h := minf(dist_m / t * 1.05, 20.0 * _kick_mul)
+	var h := minf(dist_m / t * 1.17, 22.0 * _kick_mul)      # compensa la resistencia del aire
 	var flat := Vector3(dir.x, 0.0, dir.z).normalized()
 	return flat * h + Vector3(0.0, vy, 0.0)
 
 func _kick_pass_to_target(target: Player, is_through: bool, is_loft: bool) -> void:
-	var lead := target.vel * (0.45 if is_through else 0.18)
+	var lead := target.vel * (0.8 if is_through else 0.18)
 	var dest := target.global_position + lead
 	var to_dest := dest - global_position
 	to_dest.y = 0.0
 	var dist := to_dest.length()
 	var kick_dir := to_dest.normalized() if dist > 0.01 else -global_transform.basis.z
-	var min_arrive := 4.8 if is_through else 3.0
+	var min_arrive := 7.5 if is_through else 7.2      # pase firme: llega antes de que lo corten
 	var speed := _solve_pass_speed(dist, min_arrive, target)
 	kick_dir = _apply_tech_error(kick_dir)
 	var kick_vel := kick_dir * speed
@@ -1079,6 +1123,7 @@ func _kick_pass_to_target(target: Player, is_through: bool, is_loft: bool) -> vo
 		kick_vel = _lob_velocity(kick_dir, dist)
 	_face_direction(kick_dir, 1.0)
 	_ball.kick(kick_vel, self, team_side)
+	target.fifa.expect_pass(dest)
 	if _is_player_offside(target):
 		_ball.offside_target = target
 		_ball.offside_defending_team = 1 - team_side
@@ -1235,7 +1280,7 @@ func _perform_shoot(aim_dir: Vector3, power: float, exact_aim: bool = false) -> 
 
 	# WE3 func_80040324 + func_8002D9F4: shot push 128..143 units/frame; weak-foot 16/17 penalty
 	var wf_mul := (16.0 / 17.0) if is_weak_foot else 1.0
-	var spd := lerpf(10.8, 17.2, clampf(power, 0.2, 1.0)) * _kick_mul * wf_mul
+	var spd := lerpf(16.0, 26.0, clampf(power, 0.2, 1.0)) * _kick_mul * wf_mul
 	var loft := lerpf(1.2, 4.5, clampf(power, 0.2, 1.0))
 	var kick_vel := base_dir * spd + Vector3(0.0, loft, 0.0)
 	var spin := randf_range(-2.5, 2.5)
@@ -1355,6 +1400,9 @@ func _try_pickup_ball() -> void:
 		# takes the ball cleanly (possession), mode 0 contact just knocks it away (poke).
 		var sliding := tackle_timer > 0.0
 		if not sliding and carrier.fifa.evade_timer > 0.0:
+			return
+		# Primer control: la IA recien recibida protege el balon un instante
+		if not sliding and not (carrier.is_human and carrier.is_controlled) and carrier._ai_hold_timer < 0.45:
 			return
 		if sliding and tackle_timer > 0.36 - 5.0 * LOGIC_DT:
 			return
