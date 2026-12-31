@@ -44,6 +44,8 @@ var tackle_dir: Vector3 = Vector3.FORWARD
 var shot_charge: float = 0.0
 var is_charging_shot: bool = false
 var _pending_kick_timer: float = 0.0
+## Pie habil segun la database: "R" derecha (por defecto), "L" izquierda.
+var foot: String = "R"
 var _pending_kick_vel: Vector3 = Vector3.ZERO
 var _pending_kick_spin: float = 0.0
 var _pending_is_shot: bool = false
@@ -112,6 +114,7 @@ func apply_profile(rec: Dictionary, p_roster_slot: int = -1) -> void:
 	if shirt_name == "":
 		shirt_name = _default_shirt_name(str(rec.get("name", "")))
 	pos_group = str(rec.get("pos_group", ""))
+	foot = "L" if str(rec.get("foot", "R")).to_upper().begins_with("L") else "R"
 	position_code = str(rec.get("position", ""))
 	var spd := float(stats["speed"])
 	var acc := float(stats["acceleration"])
@@ -1194,6 +1197,8 @@ func _play_pass_anim(is_through: bool, is_loft: bool, dist_m: float, kick_dir: V
 	var fwd_pre := -global_transform.basis.z
 	fwd_pre.y = 0.0
 	var is_side_heel := (not is_through and not is_loft and dist_m < 14.34 and int(stats["technique"]) > 6 and fwd_pre.length_squared() > 0.01 and fwd_pre.normalized().dot(kick_dir) < 0.25)
+	if _model_root != null:
+		_model_root.scale.x = 1.0  # sin espejo: cada pie tiene su propia animacion
 	_play_anim("pass_long" if is_loft else ("pass_alt" if is_side_heel else "pass"), 0.06)
 
 func _find_pass_target(aim_dir: Vector3, is_through: bool) -> Player:

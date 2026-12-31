@@ -15,7 +15,11 @@ const BUCLES := ["idle", "walk", "run", "sprint", "dribble", "celebrate", "celeb
 ## Carreras de Mixamo. El numero es el ritmo de reserva si no se sabe la velocidad del jugador.
 const CADENCIA := {"run": 1.25, "sprint": 1.45, "dribble": 1.15}
 ## Metros por segundo que avanza Running.fbx a ritmo 1.0: asi los pies no patinan.
-const ZANCADA := 5.6
+const ZANCADA := 4.8
+## Ritmo de la caminata de la intro (walk.fbx avanza 1.68 m/s; en la intro caminan a 1.1 m/s).
+const RITMO_WALK := 0.65
+## Segundo en que empieza el pase: la pierna ya viene hacia el balon (el golpe es cerca de 0.17).
+const INICIO_PASE := 0.08
 
 var _mio: AnimationPlayer
 var _ps1: AnimationPlayer
@@ -79,6 +83,10 @@ func _process(_delta: float) -> void:
 	var mia: String = EQUIVALE.get(clave, clave)
 	if not _mio.has_animation(mia):
 		mia = "run" if "run" in clave else ("walk" if "walk" in clave else "idle")
+	if mia == "pass":
+		# Pierna habil del jugador; si no se sabe, derecha
+		var izquierdo = get_parent().get_parent().get_parent().get("foot") == "L"
+		mia = "pase_izquierda" if izquierdo else "pase_derecha"
 	_mio.speed_scale = _ps1.speed_scale * _mio.get_animation(mia).length / maxf(largo, 0.01)
 	if CADENCIA.has(mia):
 		var vel = get_parent().get_parent().get_parent().get("vel")
@@ -86,13 +94,27 @@ func _process(_delta: float) -> void:
 			_mio.speed_scale = clampf(Vector2(vel.x, vel.z).length() / ZANCADA, 0.8, 1.5)
 		else:
 			_mio.speed_scale = CADENCIA[mia] * _ps1.speed_scale
+	if mia == "walk":
+		_mio.speed_scale = RITMO_WALK
+	# La respiracion va a su ritmo natural, no al de la animacion PS1
+	if mia == "idle":
+		_mio.speed_scale = 1.0
+	var es_pase := mia.begins_with("pase_")
+	if es_pase:
+		_mio.speed_scale = 1.0
 	var repite := pos < _antes - largo * 0.5 and not mia in BUCLES
 	if nombre != _nombre or repite:
 		# Entre correr, sprint y conducir se sigue en el mismo paso, sin reiniciar las piernas
 		var sigue := CADENCIA.has(mia) and CADENCIA.has(String(_mio.current_animation))
 		var fase := _mio.current_animation_position if sigue else 0.0
-		_mio.play(mia, 0.15)
-		if repite or sigue:
+		_mio.play(mia, 0.05 if es_pase else 0.15)
+		if es_pase:
+			fase = INICIO_PASE
+		# Cada jugador respira en un momento distinto
+		var quieto := mia == "idle"
+		if quieto:
+			fase = randf() * _mio.get_animation(mia).length
+		if repite or sigue or es_pase or quieto:
 			_mio.seek(fase)
 		_nombre = nombre
 	_antes = pos
