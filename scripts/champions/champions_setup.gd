@@ -10,8 +10,8 @@ const Look := preload("res://scripts/champions/champions_ui.gd")
 const Select := preload("res://scripts/team_select.gd")
 const POTS := 4
 const PER_POT := 9
-const MAGENTA := Color("ff2fb9")
-const NIGHT := Color(0.03, 0.05, 0.22, 0.94)
+const MAGENTA := Color("8a2c3b")
+const NIGHT := Color(0.08, 0.11, 0.17, 0.96)
 
 var _user: int = -1
 var _pots: Array = []            # 4 bombos de 9; -1 = hueco libre
@@ -140,9 +140,9 @@ func _pop(c: Control, delay: float = 0.0) -> void:
 	t.tween_interval(delay)
 	t.tween_callback(func():
 		c.pivot_offset = c.size * 0.5
-		c.scale = Vector2(0.7, 0.7))
+		c.scale = Vector2(0.97, 0.97))
 	t.tween_property(c, "modulate:a", 1.0, 0.12)
-	t.parallel().tween_property(c, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.parallel().tween_property(c, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 ## Bandera, nombre, estrellas y ATQ / MED / DEF.
 func _team_info(tid: int, flag_size: Vector2, name_size: int) -> VBoxContainer:
@@ -614,34 +614,13 @@ func _confirm() -> void:
 
 ## Fondo azul noche con estrellas que se mueven (dibujado por codigo).
 class NightSky extends Control:
-	var _time := 0.0
-	var _stars: Array = []
-
+	## Fondo sobrio: degradado azul pizarra, sin estrellas ni ondas.
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var rng := RandomNumberGenerator.new()
-		rng.seed = 7
-		for i in range(70):
-			_stars.append([rng.randf(), rng.randf(), rng.randf_range(1.5, 4.5), rng.randf() * TAU])
-
-	func _process(delta: float) -> void:
-		_time += delta
-		queue_redraw()
+		resized.connect(queue_redraw)
 
 	func _draw() -> void:
-		var w := size.x
-		var h := size.y
-		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(w, 0), Vector2(w, h), Vector2(0, h)]),
-			PackedColorArray([Color("06104a"), Color("0b1c86"), Color("04082c"), Color("02041a")]))
-		for k in range(3):   # ondas de luz
-			var pts := PackedVector2Array()
-			for x in range(0, 41):
-				pts.append(Vector2(w * x / 40.0, h * (0.25 + 0.25 * k) + sin(x * 0.22 + _time * 0.5 + k * 2.0) * 46.0))
-			draw_polyline(pts, Color(0.35, 0.5, 1.0, 0.13), 3.0, true)
-		for s in _stars:
-			var pos := Vector2(fposmod(s[0] * w + _time * s[2] * 3.0, w), s[1] * h)
-			var alpha := 0.25 + 0.2 * sin(_time * 2.0 + s[3])
-			var r: float = s[2]
-			draw_line(pos - Vector2(r * 2.0, 0), pos + Vector2(r * 2.0, 0), Color(1, 1, 1, alpha * 0.6), 1.0, true)
-			draw_line(pos - Vector2(0, r * 2.0), pos + Vector2(0, r * 2.0), Color(1, 1, 1, alpha * 0.6), 1.0, true)
-			draw_circle(pos, r * 0.45, Color(1, 1, 1, alpha))
+		var top := Color("14213a")
+		var low := Color("090e18")
+		draw_polygon(PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0), size, Vector2(0, size.y)]),
+			PackedColorArray([top, top, low, low]))

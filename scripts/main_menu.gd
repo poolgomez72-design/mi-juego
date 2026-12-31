@@ -238,6 +238,7 @@ func _activate(mode_id: String) -> void:
 	GameData.agg = [0, 0]
 	if mode_id == "cup:champions":
 		SoundFX.play_sfx("whistle")
+		GameData.champions.in_session = false
 		get_tree().change_scene_to_file(GameData.CHAMPIONS_SCENE)
 		return
 	if mode_id.begins_with("cup:"):

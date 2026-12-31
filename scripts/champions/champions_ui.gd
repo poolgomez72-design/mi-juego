@@ -8,13 +8,14 @@ const F_ITALIC := preload("res://assets/fonts/BarlowCondensed-BoldItalic.ttf")
 const F_MEDIUM := preload("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
 
 const WHITE := Color("ffffff")
-const SOFT := Color("9fb0e8")
-const CYAN := Color("22e4ff")
-const LIME := Color("c6ff1a")
-const PINK := Color("ff2fb9")
-const DARK := Color("050a24")
-const PANEL := Color(0.035, 0.065, 0.23, 0.92)
-const ROW := Color(0.09, 0.14, 0.40, 0.75)
+const SOFT := Color("a9b1c2")
+const CYAN := Color("9cc3ee")
+const LIME := Color("e9c46a")
+const PINK := Color("8a2c3b")
+const GOLD := Color("e9c46a")
+const DARK := Color("0b1220")
+const PANEL := Color(0.065, 0.09, 0.14, 0.95)
+const ROW := Color(0.13, 0.17, 0.25, 0.85)
 
 static func text(value: String, size: int, color: Color = WHITE, font: Font = F_BOLD, align: int = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
 	var l := Label.new()
@@ -35,7 +36,7 @@ static func name_label(value: String, size: int, color: Color = WHITE, align: in
 	l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return l
 
-static func box(color: Color, border: Color = Color.TRANSPARENT, width: int = 0, radius: int = 8, margin: int = 10) -> StyleBoxFlat:
+static func box(color: Color, border: Color = Color.TRANSPARENT, width: int = 0, radius: int = 3, margin: int = 10) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = color
 	s.border_color = border
@@ -46,9 +47,9 @@ static func box(color: Color, border: Color = Color.TRANSPARENT, width: int = 0,
 
 static func panel(color: Color = PANEL, accent: Color = Color.TRANSPARENT, margin: int = 12) -> PanelContainer:
 	var p := PanelContainer.new()
-	var s := box(color, accent, 0, 10, margin)
+	var s := box(color, accent, 0, 3, margin)
 	if accent.a > 0.0:
-		s.border_width_top = 4
+		s.border_width_top = 2
 	p.add_theme_stylebox_override("panel", s)
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return p
@@ -57,10 +58,10 @@ static func button(value: String, on_press: Callable, width: float, main: bool =
 	var b := Button.new()
 	b.text = value
 	b.custom_minimum_size = Vector2(width, 52)
-	b.add_theme_font_override("font", F_ITALIC)
+	b.add_theme_font_override("font", F_BOLD)
 	b.add_theme_font_size_override("font_size", 30 if main else 24)
-	var normal := box(LIME if main else Color(0.06, 0.10, 0.32, 0.96), Color.TRANSPARENT if main else Color(1, 1, 1, 0.22), 0 if main else 2, 6)
-	var active := box(WHITE, CYAN, 4, 6)
+	var normal := box(LIME if main else Color(0.10, 0.14, 0.21, 0.96), Color.TRANSPARENT if main else Color(1, 1, 1, 0.22), 0 if main else 2, 6)
+	var active := box(WHITE, GOLD, 2, 3)
 	b.add_theme_stylebox_override("normal", normal)
 	for k in ["hover", "focus", "pressed"]:
 		b.add_theme_stylebox_override(k, active)
@@ -89,6 +90,13 @@ static func slide_in(c: Control, delay: float, from: float = 40.0) -> void:
 		var move := c.create_tween()
 		move.tween_property(c, "position:x", x, 0.25).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT))
 	t.tween_property(c, "modulate:a", 1.0, 0.2)
+
+## Aparicion suave, sin desplazamientos ni rebotes.
+static func fade_in(c: Control, delay: float) -> void:
+	c.modulate.a = 0.0
+	var t := c.create_tween()
+	t.tween_interval(delay)
+	t.tween_property(c, "modulate:a", 1.0, 0.18)
 
 ## Copa (diseno propio) con confeti para la pantalla de campeon.
 class Celebration extends Control:

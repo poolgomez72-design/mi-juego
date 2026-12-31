@@ -11,6 +11,9 @@ const EQUIVALE := {
 }
 const BUCLES := ["idle", "walk", "run", "sprint", "dribble", "celebrate", "celebrate_jump"]
 
+## Velocidad de cada carrera: 1.0 = tal cual viene de Mixamo.
+const CADENCIA := {"run": 1.05, "sprint": 1.25, "dribble": 0.95}
+
 var _mio: AnimationPlayer
 var _ps1: AnimationPlayer
 var _nombre := ""
@@ -19,6 +22,13 @@ var _antes := 0.0
 func _ready() -> void:
 	process_priority = 100
 	_mio = get_parent().find_children("*", "AnimationPlayer", true, false)[0]
+	# Carreras de Mixamo adaptadas a nuestros huesos (test_tools/retarget_mixamo.gd)
+	var lib := _mio.get_animation_library("")
+	for clave: String in CADENCIA:
+		var nueva: Animation = load("res://assets/3d/players/messi_moderno/anims/%s.res" % clave)
+		if lib.get_animation(clave) != nueva:
+			lib.remove_animation(clave)
+			lib.add_animation(clave, nueva)
 	for n in _mio.get_animation_list():
 		_mio.get_animation(n).loop_mode = Animation.LOOP_LINEAR if String(n) in BUCLES else Animation.LOOP_NONE
 	_mio.play("idle")
@@ -40,6 +50,8 @@ func _process(_delta: float) -> void:
 	if not _mio.has_animation(mia):
 		mia = "run" if "run" in clave else ("walk" if "walk" in clave else "idle")
 	_mio.speed_scale = _ps1.speed_scale * _mio.get_animation(mia).length / maxf(largo, 0.01)
+	if CADENCIA.has(mia):
+		_mio.speed_scale = CADENCIA[mia] * _ps1.speed_scale
 	var repite := pos < _antes - largo * 0.5 and not mia in BUCLES
 	if nombre != _nombre or repite:
 		_mio.play(mia, 0.15)

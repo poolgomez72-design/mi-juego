@@ -4,7 +4,8 @@ extends RefCounted
 ## semifinales a ida y vuelta y final a partido unico. Sin gol de visitante.
 ## Todo el estado va en "data" para poder guardarlo.
 
-const SAVE_PATH := "user://champions.json"
+const SLOTS := 4
+const OLD_PATH := "user://champions.json"   # guardado unico anterior: pasa al espacio 1
 const SIZE := 36
 const EUROPE := ["España", "Francia", "Alemania", "Italia", "Inglaterra", "Portugal", "Países Bajos", "Holanda",
 	"Bélgica", "Escocia", "Turquía", "Grecia", "Austria", "Suiza", "Ucrania", "Rusia", "Dinamarca", "Noruega",
@@ -14,6 +15,9 @@ const STAGE_NAMES := {"league": "FASE LIGA", "PO": "PLAY-OFF", "R16": "OCTAVOS D
 	"QF": "CUARTOS DE FINAL", "SF": "SEMIFINAL", "F": "FINAL", "done": "COPA TERMINADA"}
 
 var data: Dictionary = {}
+var slot := 1
+var in_session := false   # ya se eligio cargar o nueva partida
+var unsaved := false
 var fresh: int = -1   # primer partido de "log" aun sin mostrar en la pantalla de resultados
 
 # ---------- Participantes ----------
@@ -96,16 +100,42 @@ func _create(user: int, teams: Array, pots: Array) -> void:
 		"ties": [], "history": [], "log": [], "champion": -1, "positions": []}
 	save()
 
+## Se llama tras cada cambio: solo escribe si el autoguardado esta activo.
 func save() -> void:
-	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if autosave():
+		save_now()
+	else:
+		unsaved = true
+
+func autosave() -> bool:
+	return bool(data.get("autosave", true))
+
+func set_autosave(on: bool) -> void:
+	data["autosave"] = on
+	save_now()   # deja grabada la preferencia junto con el avance
+
+func save_now() -> bool:
+	var f := FileAccess.open(path(), FileAccess.WRITE)
 	if f != null:
 		f.store_string(JSON.stringify(data))
+	if f != null:
+		unsaved = false
+	return f != null
+
+func path() -> String:
+	return "user://champions_%d.json" % slot
+
+func migrate_old() -> void:
+	if FileAccess.file_exists(OLD_PATH) and not FileAccess.file_exists("user://champions_1.json"):
+		DirAccess.rename_absolute(OLD_PATH, "user://champions_1.json")
 
 func load_saved() -> void:
+	migrate_old()
 	data = {}
-	if not FileAccess.file_exists(SAVE_PATH):
+	unsaved = false
+	if not FileAccess.file_exists(path()):
 		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE_PATH))
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(path()))
 	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has("teams"):
 		return
 	data = _ints(parsed)
@@ -117,8 +147,8 @@ func load_saved() -> void:
 
 func abandon() -> void:
 	data = {}
-	if FileAccess.file_exists(SAVE_PATH):
-		DirAccess.remove_absolute(SAVE_PATH)
+	if FileAccess.file_exists(path()):
+		DirAccess.remove_absolute(path())
 
 ## JSON devuelve decimales: se convierten otra vez a enteros.
 static func _ints(value: Variant) -> Variant:

@@ -268,7 +268,7 @@ func _play_intro() -> void:
 	MatchState.set_phase(MatchState.Phase.INTRO)
 	var c1 := controlled_player
 	var c2 := controlled_player_p2
-	var intro := IntroCinematic.new(self)
+	var intro: IntroCinematic = load("res://scripts/intro/champions_intro.gd").new(self) if GameData.is_champions_match() else IntroCinematic.new(self)
 	intro.finished.connect(func():
 		_select_controlled_player(c1)
 		_select_controlled_player_p2(c2)

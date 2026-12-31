@@ -5,6 +5,7 @@ const Look := preload("res://scripts/champions/champions_ui.gd")
 const Select := preload("res://scripts/team_select.gd")
 const Setup := preload("res://scripts/champions/champions_setup.gd")
 const Squad := preload("res://scripts/champions/champions_squad.gd")
+const Start := preload("res://scripts/champions/champions_start.gd")
 const TABS := ["INICIO", "CALENDARIO", "CLASIFICACIÓN", "ESTADÍSTICAS", "ALINEACIÓN", "ELIMINATORIAS"]
 
 var _root: VBoxContainer
@@ -56,6 +57,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		_to_menu()
 
 func _to_menu() -> void:
+	var cup: Object = GameData.champions
+	if _setup == null and cup.active() and cup.unsaved and _modal == null:
+		_options()
+		return
+	_leave()
+
+func _leave() -> void:
+	GameData.champions.in_session = false
 	Engine.set_meta("skip_title", true)
 	GameData.cup_active = false
 	GameData.cup_id = ""
@@ -74,6 +83,21 @@ func _build() -> void:
 		_setup = null
 	_root.get_parent().visible = true
 	var cup: Object = GameData.champions
+	if not cup.in_session:
+		_root.get_parent().visible = false
+		var start := Start.new()
+		_setup = start
+		start.load_game.connect(func():
+			cup.in_session = true
+			_tab = 0
+			_build())
+		start.new_game.connect(func():
+			cup.data = {}
+			cup.in_session = true
+			_build())
+		start.back.connect(_to_menu)
+		add_child(Select.UI.full_rect(start))
+		return
 	if not cup.active():
 		_build_picker(cup)
 		return
@@ -170,7 +194,7 @@ func _build_actions(cup: Object) -> void:
 	buttons.add_theme_constant_override("separation", 12)
 	_root.add_child(buttons)
 	buttons.add_child(Look.button("VOLVER", _to_menu, 160))
-	buttons.add_child(Look.button("NUEVA COPA", _confirm_new, 180))
+	buttons.add_child(Look.button("OPCIONES", _options, 180))
 	var space := Control.new()
 	space.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	buttons.add_child(space)
@@ -184,6 +208,7 @@ func _build_actions(cup: Object) -> void:
 		buttons.add_child(_main_button)
 	else:
 		_main_button = buttons.get_child(1)
+		_main_button.text = "OPCIONES"
 
 # ---------- Inicio ----------
 
@@ -202,8 +227,8 @@ func _page_home(cup: Object) -> Control:
 	var right := _mini_table(cup)
 	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	page.add_child(right)
-	Look.slide_in(left, 0.0, -50)
-	Look.slide_in(right, 0.08, 50)
+	Look.fade_in(left, minf(0.0, 0.12))
+	Look.fade_in(right, minf(0.08, 0.12))
 	return page
 
 ## Tarjeta grande del proximo partido.
@@ -240,7 +265,7 @@ func _match_hero(cup: Object) -> Control:
 			vs.custom_minimum_size = Vector2(120, 0)
 			row.add_child(vs)
 		row.add_child(col)
-		Look.slide_in(col, 0.1, -90 if side == 0 else 90)
+		Look.fade_in(col, minf(0.1, 0.12))
 	if cup.data["stage"] not in ["league", "F"] and cup.data["leg"] == 2:
 		v.add_child(Look.text("GLOBAL  %d - %d" % [fixture["agg_home"], fixture["agg_away"]], 26, Look.LIME, Look.F_BOLD, HORIZONTAL_ALIGNMENT_CENTER))
 	return card
@@ -309,7 +334,7 @@ func _table_row(cup: Object, rows: Array, i: int, height: float) -> Control:
 	var small := height < 28   # tabla completa: letra mas chica para que entren 18 filas
 	var holder := PanelContainer.new()
 	holder.custom_minimum_size = Vector2(0, height)
-	var style := Look.box(Look.LIME if mine else (Look.ROW if i % 2 == 0 else Color(0.06, 0.10, 0.30, 0.75)), _zone(i), 0, 3, 0)
+	var style := Look.box(Look.LIME if mine else (Look.ROW if i % 2 == 0 else Color(0.10, 0.13, 0.20, 0.8)), _zone(i), 0, 3, 0)
 	style.border_width_left = 6
 	style.content_margin_left = 6
 	holder.add_theme_stylebox_override("panel", style)
@@ -378,7 +403,7 @@ func _page_table(cup: Object) -> Control:
 			var row := _table_row(cup, rows, i, 22)
 			row.size_flags_vertical = Control.SIZE_EXPAND_FILL
 			v.add_child(row)
-			Look.slide_in(row, (i % 18) * 0.018 + half * 0.06)
+			Look.fade_in(row, minf((i % 18) * 0.018 + half * 0.06, 0.12))
 	var legend := HBoxContainer.new()
 	legend.alignment = BoxContainer.ALIGNMENT_CENTER
 	legend.add_theme_constant_override("separation", 28)
@@ -394,7 +419,7 @@ func _match_card(cup: Object, home: int, away: int, score: String, detail: Strin
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	card.add_theme_stylebox_override("panel", Look.box(Color(0.12, 0.22, 0.55, 0.95) if mine else Look.ROW, Look.LIME, 3 if mine else 0, 6, 5))
+	card.add_theme_stylebox_override("panel", Look.box(Color(0.17, 0.23, 0.34, 0.95) if mine else Look.ROW, Look.LIME, 3 if mine else 0, 6, 5))
 	var v := VBoxContainer.new()
 	v.alignment = BoxContainer.ALIGNMENT_CENTER
 	v.add_theme_constant_override("separation", 0)
@@ -521,7 +546,7 @@ func _page_calendar(cup: Object) -> Control:
 		var m: Array = matches[i]
 		var card := _match_card(cup, m[0], m[1], "%d - %d" % [m[2], m[3]] if m[2] >= 0 else "VS")
 		grid.add_child(card)
-		Look.slide_in(card, i * 0.015)
+		Look.fade_in(card, minf(i * 0.015, 0.12))
 	return page
 
 # ---------- Estadisticas ----------
@@ -574,7 +599,7 @@ func _page_stats(cup: Object) -> Control:
 			var player := str(GameData.get_player_record(r[0], r[1]).get("name", "?")).to_upper()
 			var line := _stat_row(cup, i + 1, r[0], player, cup.name_of(r[0]), str(r[2]))
 			box[1].add_child(line)
-			Look.slide_in(line, i * 0.03)
+			Look.fade_in(line, minf(i * 0.03, 0.12))
 
 	var teams := VBoxContainer.new()
 	teams.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -652,7 +677,7 @@ func _page_knockout(cup: Object) -> Control:
 			var card := _tie_card(cup, entry["ties"][i])
 			card.custom_minimum_size = Vector2(0, 54)
 			grid.add_child(card)
-			Look.slide_in(card, i * 0.03)
+			Look.fade_in(card, minf(i * 0.03, 0.12))
 	return page
 
 # ---------- Acciones ----------
@@ -666,7 +691,7 @@ func _open_modal(width: float, height: float, accent: Color) -> VBoxContainer:
 	_modal = shade
 	var center := CenterContainer.new()
 	shade.add_child(Select.UI.full_rect(center))
-	var panel := Look.panel(Color(0.04, 0.07, 0.26, 1.0), accent, 22)
+	var panel := Look.panel(Color(0.08, 0.11, 0.17, 1.0), accent, 22)
 	panel.custom_minimum_size = Vector2(width, height)
 	center.add_child(panel)
 	var v := VBoxContainer.new()
@@ -676,8 +701,8 @@ func _open_modal(width: float, height: float, accent: Color) -> VBoxContainer:
 	shade.create_tween().tween_property(shade, "modulate:a", 1.0, 0.2)
 	(func():
 		panel.pivot_offset = panel.size * 0.5
-		panel.scale = Vector2(0.85, 0.85)
-		panel.create_tween().tween_property(panel, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		panel.scale = Vector2(0.98, 0.98)
+		panel.create_tween().tween_property(panel, "scale", Vector2.ONE, 0.18).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 	).call_deferred()
 	return v
 
@@ -701,7 +726,7 @@ func _modal_continue(v: VBoxContainer) -> void:
 func _confirm_new() -> void:
 	var v := _open_modal(620, 0, Look.PINK)
 	v.add_child(Look.text("¿EMPEZAR UNA COPA NUEVA?", 44, Look.WHITE, Look.F_ITALIC, HORIZONTAL_ALIGNMENT_CENTER))
-	v.add_child(Look.text("Se borrará tu copa actual con sus resultados y estadísticas.", 22, Look.SOFT, Look.F_MEDIUM, HORIZONTAL_ALIGNMENT_CENTER))
+	v.add_child(Look.text("Al sortear y guardar, reemplazará tu partida actual.", 22, Look.SOFT, Look.F_MEDIUM, HORIZONTAL_ALIGNMENT_CENTER))
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 16)
@@ -710,7 +735,7 @@ func _confirm_new() -> void:
 	var yes := Look.button("SÍ, EMPEZAR OTRA", func():
 		_main_button = null
 		_close_modal()
-		GameData.champions.abandon()
+		GameData.champions.data = {}
 		_tab = 0
 		_build(), 260, true)
 	row.add_child(no)
@@ -725,6 +750,25 @@ func _confirm_new() -> void:
 		).call_deferred()
 	no.grab_focus.call_deferred()
 
+## Guardar, autoguardado, empezar otra o salir.
+func _options(message: String = "") -> void:
+	var cup: Object = GameData.champions
+	var v := _open_modal(520, 0, Look.GOLD)
+	v.add_child(Look.text("OPCIONES", 36, Look.WHITE, Look.F_HEAVY, HORIZONTAL_ALIGNMENT_CENTER))
+	if message == "" and cup.unsaved:
+		message = "Tienes avances sin guardar"
+	v.add_child(Look.text(message, 20, Look.SOFT, Look.F_MEDIUM, HORIZONTAL_ALIGNMENT_CENTER))
+	var save := Look.button("GUARDAR PARTIDA", func():
+		_options("Partida guardada" if cup.save_now() else "No se pudo guardar"), 480, true)
+	v.add_child(save)
+	v.add_child(Look.button("AUTOGUARDADO: " + ("SÍ" if cup.autosave() else "NO"), func():
+		cup.set_autosave(not cup.autosave())
+		_options(), 480))
+	v.add_child(Look.button("NUEVA COPA", _confirm_new, 480))
+	v.add_child(Look.button("SALIR AL MENÚ" + (" SIN GUARDAR" if cup.unsaved else ""), _leave, 480))
+	v.add_child(Look.button("CERRAR", _close_modal, 480))
+	save.grab_focus.call_deferred()
+
 ## Despues del sorteo: tus 8 rivales.
 func _show_draw(cup: Object) -> void:
 	var v := _open_modal(760, 0, Look.CYAN)
@@ -733,7 +777,7 @@ func _show_draw(cup: Object) -> void:
 	for i in range(games.size()):
 		var line := _fixture_row(cup, "JORNADA %d" % (i + 1), games[i][0], games[i][3], "VS", Look.DARK, i == 0)
 		v.add_child(line)
-		Look.slide_in(line, 0.15 + i * 0.12, 120)
+		Look.fade_in(line, minf(0.15 + i * 0.12, 0.12))
 	_modal_continue(v)
 
 ## Resultados de la fecha que se acaba de jugar.
@@ -779,7 +823,7 @@ func _show_results(cup: Object) -> void:
 		var card := _match_card(cup, others[i]["home"], others[i]["away"], "%d - %d" % [others[i]["goals"][0], others[i]["goals"][1]])
 		card.size_flags_vertical = Control.SIZE_FILL
 		grid.add_child(card)
-		Look.slide_in(card, 0.2 + i * 0.04)
+		Look.fade_in(card, minf(0.2 + i * 0.04, 0.12))
 	_modal_continue(v)
 
 func _simulate() -> void:

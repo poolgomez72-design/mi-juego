@@ -379,36 +379,39 @@ func _build_ui() -> void:
 	top.position = Vector2(24, 20)
 	top.add_theme_constant_override("separation", 3)
 	add_child(top)
-	var score := HBoxContainer.new()
-	score.add_theme_constant_override("separation", 0)
-	top.add_child(score)
-	_clock_label = _cell(score, "00:00", 19, UI.ACCENT, UI.DARK, 76)
-	for side in range(2):
-		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
-		if side == 1:
-			_score_label = _cell(score, "0 - 0", 21, Color("070b1c"), Color.WHITE, 72)
-		var team := PanelContainer.new()
-		team.add_theme_stylebox_override("panel", _flat(Color(0.96, 0.97, 1.0, 0.97), 0, 6))
-		score.add_child(team)
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 7)
-		team.add_child(line)
-		var stripe := ColorRect.new()
-		stripe.color = GameData.get_team_primary_color(tid)
-		stripe.custom_minimum_size = Vector2(5, 22)
-		var abbr := UI.label("", 19, UI.DARK, 1.1)
-		abbr.custom_minimum_size = Vector2(46, 0)
-		abbr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		if side == 0:
-			_flag(line, tid, Vector2(28, 20))
-			line.add_child(abbr)
-			line.add_child(stripe)
-			_home_abbr_lbl = abbr
-		else:
-			line.add_child(stripe)
-			line.add_child(abbr)
-			_flag(line, tid, Vector2(28, 20))
-			_away_abbr_lbl = abbr
+	if GameData.is_champions_match():
+		_champions_board(top)
+	else:
+		var score := HBoxContainer.new()
+		score.add_theme_constant_override("separation", 0)
+		top.add_child(score)
+		_clock_label = _cell(score, "00:00", 19, UI.ACCENT, UI.DARK, 76)
+		for side in range(2):
+			var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
+			if side == 1:
+				_score_label = _cell(score, "0 - 0", 21, Color("070b1c"), Color.WHITE, 72)
+			var team := PanelContainer.new()
+			team.add_theme_stylebox_override("panel", _flat(Color(0.96, 0.97, 1.0, 0.97), 0, 6))
+			score.add_child(team)
+			var line := HBoxContainer.new()
+			line.add_theme_constant_override("separation", 7)
+			team.add_child(line)
+			var stripe := ColorRect.new()
+			stripe.color = GameData.get_team_primary_color(tid)
+			stripe.custom_minimum_size = Vector2(5, 22)
+			var abbr := UI.label("", 19, UI.DARK, 1.1)
+			abbr.custom_minimum_size = Vector2(46, 0)
+			abbr.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			if side == 0:
+				_flag(line, tid, Vector2(28, 20))
+				line.add_child(abbr)
+				line.add_child(stripe)
+				_home_abbr_lbl = abbr
+			else:
+				line.add_child(stripe)
+				line.add_child(abbr)
+				_flag(line, tid, Vector2(28, 20))
+				_away_abbr_lbl = abbr
 
 	var under := HBoxContainer.new()
 	under.add_theme_constant_override("separation", 3)
@@ -571,3 +574,23 @@ class RadarWidget extends Control:
 			var bpt := _to_radar(ball.global_position)
 			draw_circle(bpt, 3.6, Color.BLACK, true, -1.0, true)
 			draw_circle(bpt, 2.4, Color.WHITE, true, -1.0, true)
+
+## Marcador propio de la Copa de Campeones.
+func _champions_board(top: VBoxContainer) -> void:
+	var gold := Color("e9c46a")
+	var navy := Color(0.04, 0.08, 0.18, 0.96)
+	var title := PanelContainer.new()
+	title.add_theme_stylebox_override("panel", _flat(gold, 0, 3))
+	title.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	top.add_child(title)
+	var extra := "   GLOBAL %d-%d" % [GameData.agg[0], GameData.agg[1]] if GameData.agg != [0, 0] else ""
+	title.add_child(UI.label("  COPA DE CAMPEONES · " + GameData.get_cup_round_name() + extra + "  ", 12, UI.DARK, 1.0))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 0)
+	top.add_child(row)
+	_clock_label = _cell(row, "00:00", 19, navy, gold, 76)
+	_home_abbr_lbl = _cell(row, "", 21, navy, Color.WHITE, 62)
+	_flag(row, GameData.home_team_id, Vector2(36, 30))
+	_score_label = _cell(row, "0 - 0", 23, Color("f3efe3"), UI.DARK, 80)
+	_flag(row, GameData.away_team_id, Vector2(36, 30))
+	_away_abbr_lbl = _cell(row, "", 21, navy, Color.WHITE, 62)
