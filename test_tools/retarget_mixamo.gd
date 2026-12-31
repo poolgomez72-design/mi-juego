@@ -4,13 +4,12 @@ extends SceneTree
 
 const SRC := "res://assets/3d/mixamo/Standard_Run.fbx"
 const OUT := "res://assets/3d/players/messi_moderno/anims/"
-# hueso nuestro: [hueso Mixamo, hijo nuestro, hijo Mixamo]  (hijos solo en brazos y piernas)
+# hueso nuestro: [hueso Mixamo, hijo nuestro, hijo Mixamo]  (hijos en columna, brazos y piernas)
 const MAP := {
-	"Pelvis": ["Hips"], "Spine": ["Spine"], "Spine1": ["Spine2"], "Neck": ["Neck"], "Head": ["Head"],
-	"L Clavicle": ["LeftShoulder", "L UpperArm", "LeftArm"], "R Clavicle": ["RightShoulder", "R UpperArm", "RightArm"],
+	"Pelvis": ["Hips"], "Spine": ["Spine", "Spine1", "Spine2"], "Spine1": ["Spine2", "Neck", "Neck"], "Neck": ["Neck"], "Head": ["Head"],
+	"L Clavicle": ["LeftShoulder"], "R Clavicle": ["RightShoulder"],
 	"L UpperArm": ["LeftArm", "L ForeArm", "LeftForeArm"], "R UpperArm": ["RightArm", "R ForeArm", "RightForeArm"],
 	"L ForeArm": ["LeftForeArm", "L Hand", "LeftHand"], "R ForeArm": ["RightForeArm", "R Hand", "RightHand"],
-	"L Hand": ["LeftHand", "L Finger", "LeftHandMiddle1"], "R Hand": ["RightHand", "R Finger", "RightHandMiddle1"],
 	"L Thigh": ["LeftUpLeg", "L Calf", "LeftLeg"], "R Thigh": ["RightUpLeg", "R Calf", "RightLeg"],
 	"L Calf": ["LeftLeg", "L Foot", "LeftFoot"], "R Calf": ["RightLeg", "R Foot", "RightFoot"],
 	"L Foot": ["LeftFoot"], "R Foot": ["RightFoot"], "L Toe0": ["LeftToeBase"], "R Toe0": ["RightToeBase"],
@@ -58,7 +57,7 @@ func _init() -> void:
 	var ap: AnimationPlayer = a[2].find_children("*", "AnimationPlayer", true, false)[0]
 	anim = ap.get_animation(ap.get_animation_list()[0])
 	prefix = src.get_bone_name(0).trim_suffix("Hips")
-	for spec in [["run", 0.0], ["sprint", 6.0], ["dribble", 2.0]]:
+	for spec in [["run", -13.0], ["sprint", -7.0], ["dribble", -10.0]]:
 		_bake(spec[0], spec[1], a[1])
 	quit()
 
