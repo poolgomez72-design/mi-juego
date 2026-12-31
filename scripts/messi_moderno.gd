@@ -1,5 +1,5 @@
 extends Node
-## Copia en el modelo de 32 huesos la animacion que esta sonando en el jugador PS1 (oculto).
+## Copia en el modelo con huesos de Mixamo la animacion que esta sonando en el jugador PS1 (oculto).
 ## Las reglas del juego y sus tiempos no cambian.
 
 const EQUIVALE := {
@@ -9,12 +9,13 @@ const EQUIVALE := {
 	"ending_celebrate": "celebrate_jump", "ending_idle": "idle", "ending_walk": "walk", "ending_bow": "idle",
 	"gk_save_alt": "gk_dive", "gk_throw": "throw_in",
 }
+const ANIMS := "res://assets/3d/players/messi_moderno/anims/"
 const BUCLES := ["idle", "walk", "run", "sprint", "dribble", "celebrate", "celebrate_jump"]
 
 ## Carreras de Mixamo. El numero es el ritmo de reserva si no se sabe la velocidad del jugador.
 const CADENCIA := {"run": 1.25, "sprint": 1.45, "dribble": 1.15}
-## Metros por segundo que avanza la carrera de Mixamo a ritmo 1.0: asi los pies no patinan.
-const ZANCADA := 4.6
+## Metros por segundo que avanza Running.fbx a ritmo 1.0: asi los pies no patinan.
+const ZANCADA := 5.6
 
 var _mio: AnimationPlayer
 var _ps1: AnimationPlayer
@@ -26,12 +27,17 @@ func _ready() -> void:
 	# Codos y rodillas sin aplastarse
 	get_parent().find_children("*", "Skeleton3D", true, false)[0].add_child(preload("res://scripts/articulaciones.gd").new())
 	_mio = get_parent().find_children("*", "AnimationPlayer", true, false)[0]
-	# Carreras de Mixamo adaptadas a nuestros huesos (test_tools/retarget_mixamo.gd)
+	# Animaciones de Mixamo: cada .res de anims/ reemplaza a la accion del mismo nombre
+	# (se generan con test_tools/convertir_mixamo.gd)
 	var lib := _mio.get_animation_library("")
-	for clave: String in CADENCIA:
-		var nueva: Animation = load("res://assets/3d/players/messi_moderno/anims/%s.res" % clave)
-		if lib.get_animation(clave) != nueva:
-			lib.remove_animation(clave)
+	for archivo in ResourceLoader.list_directory(ANIMS):
+		if archivo.get_extension() != "res":
+			continue
+		var clave := archivo.get_basename()
+		var nueva: Animation = load(ANIMS + archivo)
+		if not lib.has_animation(clave) or lib.get_animation(clave) != nueva:
+			if lib.has_animation(clave):
+				lib.remove_animation(clave)
 			lib.add_animation(clave, nueva)
 	_completar_huesos()
 	for n in _mio.get_animation_list():

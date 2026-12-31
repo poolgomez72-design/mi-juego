@@ -1,8 +1,11 @@
 extends SkeletonModifier3D
 ## Gira los huesos de codo y rodilla a la mitad del angulo, despues de la animacion.
-## Los huesos se crean con test_tools/huesos_articulacion.py
+## Son 4 huesos de apoyo del modelo; las animaciones de Mixamo no los necesitan.
 
-const PARES := {"L Knee": "L Calf", "R Knee": "R Calf", "L Elbow": "L ForeArm", "R Elbow": "R ForeArm"}
+const PARES := {
+	"mixamorig_LeftKnee": "mixamorig_LeftLeg", "mixamorig_RightKnee": "mixamorig_RightLeg",
+	"mixamorig_LeftElbow": "mixamorig_LeftForeArm", "mixamorig_RightElbow": "mixamorig_RightForeArm",
+}
 ## Cuanto se ensancha la articulacion doblada para no verse delgada (0 = nada).
 const VOLUMEN := 0.5
 
