@@ -184,7 +184,12 @@ func show_half_or_full_time(is_fulltime: bool) -> void:
 	if is_fulltime:
 		title = "FINAL DEL PARTIDO"
 		primary = ""
-		if GameData.cup_active:
+		if GameData.is_champions_match():
+			title = GameData.champions_round_name
+			if GameData.agg != [0, 0]:
+				title += "  ·  GLOBAL %d-%d" % [MatchState.home_score + GameData.agg[0], MatchState.away_score + GameData.agg[1]]
+			primary = "CONTINUAR"
+		elif GameData.cup_active:
 			var won := MatchState.home_score > MatchState.away_score
 			if won and GameData.cup_round < 2:
 				title = "%s: ¡GANASTE!" % GameData.get_cup_round_name()

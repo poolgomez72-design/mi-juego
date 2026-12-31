@@ -55,11 +55,50 @@ var cup_id: String = ""   # "champions", "sudacup", "eurostars" o "" (copa libre
 
 # Equipos de cada copa (rangos de team_id en players_database.json)
 const CUPS := {
-	"champions": {"name": "COPA DE CAMPEONES", "desc": "Todas las selecciones del mundo", "from": 0, "to": 39},
+	"champions": {"name": "COPA DE CAMPEONES", "desc": "Los mejores 36 clubes europeos de primera división", "from": 0, "to": 39},
 	"sudacup": {"name": "SUDACUP", "desc": "Selecciones de Sudamérica", "from": 30, "to": 34},
 	"eurostars": {"name": "EUROSTARS", "desc": "Selecciones de Europa", "from": 0, "to": 21},
 }
 var cup_round: int = 0
+
+# Copa de Campeones (formato liga + eliminatorias)
+const ChampionsCup := preload("res://scripts/champions/champions.gd")
+const CHAMPIONS_SCENE := "res://scenes/champions.tscn"
+var champions := ChampionsCup.new()
+var champions_pending: bool = false   # hay un partido de la copa sin anotar
+var champions_round_name: String = ""
+var agg: Array = [0, 0]               # goles de la ida: [local, visita]
+
+## Deja listo el partido de la copa que toca jugar.
+func setup_champions_match(fixture: Dictionary) -> void:
+	cup_id = "champions"
+	game_mode = "cup"
+	cup_active = true
+	champions_pending = true
+	champions_round_name = champions.stage_name()
+	agg = [fixture["agg_home"], fixture["agg_away"]]
+	extra_time_enabled = fixture["extra"]
+	home_team_id = fixture["home"]
+	away_team_id = fixture["away"]
+	home_formation_manual = false
+	away_formation_manual = false
+	is_ai_vs_ai = false
+	is_two_player = false
+	human_side = 1 if fixture["away"] == champions.data["user"] else 0
+	return_scene = CHAMPIONS_SCENE
+
+func is_champions_match() -> bool:
+	return cup_active and cup_id == "champions"
+
+## Empate en la eliminatoria (con la ida incluida): hay prorroga o penales.
+func is_level(home_goals: int, away_goals: int) -> bool:
+	return home_goals + agg[0] == away_goals + agg[1]
+
+## Anota el resultado una sola vez y simula los demas partidos de la fecha.
+func report_champions(goals: Array, pens: Array) -> void:
+	if champions_pending and is_champions_match():
+		champions_pending = false
+		champions.advance({"goals": goals, "pens": pens})
 var cup_opponents: Array[int] = []
 var team_condition: Array[int] = [2, 2]  # 0=Bad(↓), 1=Poor(↘), 2=Normal(→), 3=Good(↗), 4=Top(↑)
 
@@ -80,10 +119,13 @@ func start_cup_tournament(player_tid: int) -> void:
 
 ## Equipos que pueden jugar la copa elegida
 func cup_pool() -> Array[int]:
+	if cup_id == "champions":
+		return ChampionsCup.eligible()
 	var cup: Dictionary = CUPS.get(cup_id, {"from": 0, "to": 39})
 	var pool: Array[int] = []
-	for tid in range(cup["from"], mini(cup["to"] + 1, teams.size())):
-		pool.append(tid)
+	for tid in range(cup["from"], cup["to"] + 1):
+		if _has_team(tid):   # puede haberse borrado en el editor
+			pool.append(tid)
 	return pool
 
 func get_cup_name() -> String:
@@ -98,6 +140,8 @@ func advance_cup_round() -> bool:
 	return false
 
 func get_cup_round_name() -> String:
+	if cup_id == "champions":
+		return champions_round_name
 	var names: Array[String] = ["QUARTER-FINAL", "SEMI-FINAL", "FINAL"]
 	return names[clampi(cup_round, 0, 2)]
 
@@ -109,6 +153,7 @@ func _ready() -> void:
 	_load_anim_index()
 	refresh_looks()
 	_validate_default_teams()
+	champions.load_saved()
 
 func get_team_flag_texture(tid: int) -> Texture2D:
 	if _flag_tex_cache.has(tid):
@@ -219,6 +264,11 @@ func return_to_main_menu() -> void:
 const DB_KEY := "f46f271da61ca34b40c37306f9d3652cbde0b457feb333b2745c4fc7cc0837a3"
 const DB_MAC := "6e93cc5e7edf8655d732153e9adededd8ed634ae4baf83e1b15057aa04a9f5ef"
 var leagues: Array = []   # nombres de ligas, en el orden del menu
+var league_info: Array[Dictionary] = []   # {"country", "division"} de cada liga, en el mismo orden
+
+# Pais de las ligas de una database antigua (sin pais guardado)
+const LEGACY_COUNTRIES := {"LIGA IBÉRICA": "España", "LIGA FRANCESA": "Francia", "LIGA ALEMANA": "Alemania",
+	"LIGA ITALIANA": "Italia", "LIGA INGLESA": "Inglaterra"}
 
 # Puestos estilo FIFA y la linea (GK/DF/MF/FW) a la que pertenece cada uno
 const POSITION_GROUPS := {"POR": "GK", "DFC": "DF", "LD": "DF", "LI": "DF", "CAD": "DF", "CAI": "DF",
@@ -281,13 +331,34 @@ func _load_teams() -> void:
 		push_error("GameData: %s esta danado" % path)
 		return
 	teams.assign(db.get("teams", []))
-	leagues = db.get("leagues", [])
+	_load_leagues(db.get("leagues", []))
 	_flag_cells = db.get("flag_cells", [])
 	_expand_squads(db.get("players", {}))
 	for t in teams:
 		var tid := int(t["team_id"])
 		tactics_by_id[tid] = t.get("tactics", {})
 		_flag_shape_by_id[tid] = int(t.get("flag_shape", 0))
+
+## Acepta la lista antigua (solo nombres) y la nueva (id, nombre, pais, division).
+## El resto del juego sigue usando el nombre de la liga en t["league"].
+func _load_leagues(raw: Array) -> void:
+	leagues = []
+	league_info = []
+	var names_by_id := {}
+	for entry: Variant in raw:
+		if entry is Dictionary:
+			leagues.append(str(entry["name"]))
+			league_info.append({"country": str(entry.get("country", "")), "division": int(entry.get("division", 1))})
+			names_by_id[int(entry["id"])] = str(entry["name"])
+		else:
+			leagues.append(str(entry))
+			league_info.append({"country": LEGACY_COUNTRIES.get(str(entry), ""), "division": 1})
+	for t in teams:
+		if t.has("league_id"):
+			t["league"] = names_by_id.get(int(t["league_id"]), "")
+
+func _has_team(tid: int) -> bool:
+	return teams.any(func(t): return int(t.get("team_id", -1)) == tid)
 
 ## Los equipos creados en el editor usan camiseta y colores de otro equipo
 func refresh_looks() -> void:
@@ -329,10 +400,13 @@ func _load_anim_index() -> void:
 func _validate_default_teams() -> void:
 	if teams.is_empty():
 		return
-	if home_team_id < 0 or home_team_id >= teams.size():
-		home_team_id = 0
-	if away_team_id < 0 or away_team_id >= teams.size() or away_team_id == home_team_id:
-		away_team_id = (home_team_id + 1) % teams.size()
+	if not _has_team(home_team_id):
+		home_team_id = int(teams[0]["team_id"])
+	if not _has_team(away_team_id) or away_team_id == home_team_id:
+		for t in teams:
+			if int(t["team_id"]) != home_team_id:
+				away_team_id = int(t["team_id"])
+				break
 
 func get_team(team_id: int) -> Dictionary:
 	for t in teams:
@@ -344,6 +418,9 @@ func get_team(team_id: int) -> Dictionary:
 
 func get_team_abbr(team_id: int) -> String:
 	var t := get_team(team_id)
+	var abbr := str(t.get("abbr", ""))   # la puesta en el editor
+	if abbr != "":
+		return abbr
 	var name: String = str(t.get("team_name", "TEA"))
 	return name.substr(0, 3).to_upper()
 

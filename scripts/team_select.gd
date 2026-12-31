@@ -15,6 +15,7 @@ var _kit_btn: Button
 var _kit_back: Button
 var _teams_back: Button
 var _region_rows: Array[Control] = [null, null]
+var _division_rows: Array[Control] = [null, null]
 var _kit_views: Array[Dictionary] = []
 var _pad1: PadIcon
 var _pad2: PadIcon
@@ -55,7 +56,11 @@ func _ready() -> void:
 	_choice = 0 if GameData.is_ai_vs_ai else (1 if GameData.human_side == 1 else -1)
 	_p2_joined = GameData.is_two_player
 	_refresh()
-	if GameData.game_mode == "option":
+	if GameData.is_champions_match():
+		_apply_sides()
+		_show_kits()   # los equipos ya los fija el calendario
+		_kit_back.text = "‹  COPA"
+	elif GameData.game_mode == "option":
 		_show_page(true)
 	elif _has_side_screen():
 		_show_sides()
@@ -371,7 +376,17 @@ func _build_card(side: int) -> Control:
 	ready.modulate.a = 0.0
 	body.add_child(ready)
 
-	_cards[side] = {"region": region_name, "team_row": team["row"], "name": team_name, "flag": flag, "stars": stars, "nums": nums, "ready": ready, "who": who}
+	# Cuadro de la liga, debajo del equipo: flechas para pasar de division
+	var division := _selector_row(74, func(dir): _cycle_division(side, dir))
+	v.add_child(division["row"])
+	_division_rows[side] = division["row"]
+	(division["row"] as Button).pressed.connect(func(): (team["row"] as Control).grab_focus())
+	var league_name := _centered("", 20, UI.TEXT, 1.0)
+	division["body"].add_child(league_name)
+	var division_name := _centered("", 14, UI.MUTED)
+	division["body"].add_child(division_name)
+
+	_cards[side] = {"league_name": league_name, "division_name": division_name, "region": region_name, "team_row": team["row"], "name": team_name, "flag": flag, "stars": stars, "nums": nums, "ready": ready, "who": who}
 	return v
 
 # ---------- Uniformes: capitan en 3D ----------
@@ -492,7 +507,7 @@ func _show_kits() -> void:
 		var view: Dictionary = _kit_views[side]
 		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
 		# En copas el rival se sortea al empezar
-		var unknown := side == 1 and GameData.game_mode in ["cup", "world_cup"]
+		var unknown := side == 1 and GameData.game_mode in ["cup", "world_cup"] and not GameData.cup_active
 		var shirt: Control = view["shirt"]
 		shirt.main_color = Color("565d75") if unknown else GameData.get_team_primary_color(tid)
 		shirt.trim_color = Color("333950") if unknown else GameData.get_team_secondary_color(tid)
@@ -513,7 +528,7 @@ func _load_captains() -> void:
 			return
 		var view: Dictionary = _kit_views[side]
 		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
-		var unknown := side == 1 and GameData.game_mode in ["cup", "world_cup"]
+		var unknown := side == 1 and GameData.game_mode in ["cup", "world_cup"] and not GameData.cup_active
 		var key := "" if unknown else "%d-%d" % [tid, _captain_index(tid)]
 		if view["player"] != null and view["key"] == key:
 			(view["player"] as Player).redress()
@@ -558,16 +573,21 @@ func _wire_kits() -> void:
 	UI.link(_kit_back, local, null, null, _kit_btn)
 	UI.link(_kit_btn, second, null, _kit_back, null)
 
-## Flechas en la seleccion de equipos: continente, equipo y botones de abajo.
+## Flechas en la seleccion de equipos: pais o continente, equipo, liga y botones de abajo.
 func _wire_teams() -> void:
 	for side in range(2):
 		var region: Control = _region_rows[side]
 		var team: Control = _cards[side]["team_row"]
 		var below: Control = _teams_back if side == 0 else _next_btn
+		var division: Control = _division_rows[side]
+		var last: Control = division if division.visible else team
 		UI.link(region, null, team, null, null)
-		UI.link(team, region, below, null, null)
-	UI.link(_teams_back, _cards[0]["team_row"], null, null, _next_btn)
-	UI.link(_next_btn, _cards[1]["team_row"], null, _teams_back, null)
+		UI.link(team, region, division if division.visible else below, null, null)
+		UI.link(division, team, below, null, null)
+		if side == 0:
+			UI.link(_teams_back, last, null, null, _next_btn)
+		else:
+			UI.link(_next_btn, last, null, _teams_back, null)
 
 ## La base de datos no marca capitan: se usa el titular de campo con mejor media.
 func _captain_index(tid: int) -> int:
@@ -621,6 +641,9 @@ func _build_setup_page() -> Control:
 # ---------- Logica ----------
 
 func _show_page(setup: bool) -> void:
+	if not setup and GameData.is_champions_match():
+		get_tree().change_scene_to_file.call_deferred(GameData.CHAMPIONS_SCENE)
+		return
 	_side_page.visible = false
 	_kit_page.visible = false
 	_clear_captains()
@@ -669,16 +692,53 @@ func _cycle(side: int, dir: int) -> void:
 			_set_team(side, ids[idx])
 			return
 
+## Arriba: cambia de pais (ligas de clubes) o de continente (selecciones).
 func _cycle_region(side: int, dir: int) -> void:
 	var current := GameData.home_team_id if side == 0 else GameData.away_team_id
-	var other := GameData.away_team_id if side == 0 else GameData.home_team_id
-	var region := _region_of(current)
+	var groups: Array[String] = []
 	for i in range(GameData.leagues.size()):
-		region = posmod(region + dir, GameData.leagues.size())
-		for tid in _region_teams(region):
-			if tid != other:
-				_set_team(side, tid)
+		if not groups.has(_group_of(i)):
+			groups.append(_group_of(i))
+	var index := groups.find(_group_of(_region_of(current)))
+	for i in range(groups.size()):
+		index = posmod(index + dir, groups.size())
+		for league in _group_leagues(groups[index]):
+			if _pick_from(side, league):
 				return
+
+## Abajo: cambia de division dentro del mismo pais.
+func _cycle_division(side: int, dir: int) -> void:
+	var current := GameData.home_team_id if side == 0 else GameData.away_team_id
+	var league := _region_of(current)
+	var list := _group_leagues(_group_of(league))
+	var index := list.find(league)
+	for i in range(list.size() - 1):
+		index = posmod(index + dir, list.size())
+		if _pick_from(side, list[index]):
+			return
+
+## Pone el primer equipo libre de esa liga. false si no tiene ninguno.
+func _pick_from(side: int, league: int) -> bool:
+	var other := GameData.away_team_id if side == 0 else GameData.home_team_id
+	for tid in _region_teams(league):
+		if tid != other:
+			_set_team(side, tid)
+			return true
+	return false
+
+## Las ligas del mismo pais forman un grupo; las de selecciones van solas.
+func _group_of(league: int) -> String:
+	var country := str(GameData.league_info[league]["country"])
+	return country if country != "" else str(GameData.leagues[league])
+
+## Ligas de un grupo, ordenadas por division.
+func _group_leagues(group: String) -> Array[int]:
+	var list: Array[int] = []
+	for i in range(GameData.leagues.size()):
+		if _group_of(i) == group:
+			list.append(i)
+	list.sort_custom(func(a, b): return GameData.league_info[a]["division"] < GameData.league_info[b]["division"])
+	return list
 
 func _set_team(side: int, tid: int) -> void:
 	var before := [GameData.home_team_id, GameData.away_team_id]
@@ -708,7 +768,12 @@ func _refresh() -> void:
 		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
 		var card: Dictionary = _cards[side]
 		var tname := str(GameData.get_team(tid).get("team_name", "Team"))
-		(card["region"] as Label).text = str(GameData.leagues[_region_of(tid)])
+		var league := _region_of(tid)
+		var info: Dictionary = GameData.league_info[league]
+		(card["region"] as Label).text = _group_of(league).to_upper()
+		_division_rows[side].visible = info["country"] != ""
+		(card["league_name"] as Label).text = str(GameData.leagues[league])
+		(card["division_name"] as Label).text = "%dª DIVISIÓN" % info["division"]
 		(card["name"] as Label).text = "Secret Team" if tname.begins_with("All Stars /") else tname
 		(card["flag"] as TextureRect).texture = GameData.get_team_flag_texture(tid)
 		var ratings := _ratings(tid)
@@ -717,6 +782,7 @@ func _refresh() -> void:
 		var stars: Control = card["stars"]
 		stars.value = _stars_for(_team_rating(tid))
 		stars.queue_redraw()
+	_wire_teams()
 
 # Peso de cada estadistica en la media de un jugador, segun su posicion
 const OVR_WEIGHTS := {
@@ -780,7 +846,7 @@ func _back_to_menu() -> void:
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 
 func _kickoff() -> void:
-	GameData.return_scene = "res://scenes/main_menu.tscn"
+	GameData.return_scene = GameData.CHAMPIONS_SCENE if GameData.is_champions_match() else "res://scenes/main_menu.tscn"
 	GameData.preview_speed = 1.0
 	if GameData.game_mode in ["cup", "world_cup"] and not GameData.cup_active:
 		GameData.start_cup_tournament(GameData.home_team_id)

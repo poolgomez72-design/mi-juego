@@ -206,6 +206,7 @@ const MatchRules := preload("res://scripts/match_rules.gd")
 var _replay_cursor: float = 0.0
 
 # PK Shootout state (func_800820A0)
+var _pk_base: Array = [0, 0]
 var _pk_active: bool = false
 var _pk_kick_index: int = 0
 var _pk_kicker_order_idx: Array[int] = [0, 0]
@@ -525,19 +526,20 @@ func _process(delta: float) -> void:
 				hud.show_half_or_full_time(false)
 				SoundFX.stop_crowd_ambience()
 				SoundFX.play_music("07RESULT")
-			elif MatchState.current_half == 2 and GameData.extra_time_enabled and MatchState.home_score == MatchState.away_score:
+			elif MatchState.current_half == 2 and GameData.extra_time_enabled and GameData.is_level(MatchState.home_score, MatchState.away_score):
 				MatchState.set_phase(MatchState.Phase.HALFTIME)
 				hud.show_half_or_full_time(false)
 				SoundFX.stop_crowd_ambience()
 				SoundFX.play_music("07RESULT")
-			elif MatchState.current_half == 4 and GameData.extra_time_enabled and MatchState.home_score == MatchState.away_score:
+			elif MatchState.current_half == 4 and GameData.extra_time_enabled and GameData.is_level(MatchState.home_score, MatchState.away_score):
 				hud.show_banner("EMPATE: ¡TANDA DE PENALES!", 2.0)
 				_start_pk_shootout()
 			else:
 				MatchState.set_phase(MatchState.Phase.FULLTIME)
+				GameData.report_champions([MatchState.home_score, MatchState.away_score], [0, 0])
 				hud.show_half_or_full_time(true)
 				SoundFX.stop_crowd_ambience()
-				var lost := (not GameData.is_ai_vs_ai) and (MatchState.home_score < MatchState.away_score)
+				var lost := _human_lost()
 				SoundFX.play_music("03G_OVER" if lost else "07RESULT")
 				for pl in players:
 					if pl.is_sent_off:
@@ -548,6 +550,12 @@ func _process(delta: float) -> void:
 						pl._play_anim("ending_celebrate", 0.12)
 					else:
 						pl._play_anim("ending_idle", 0.12)
+
+func _human_lost() -> bool:
+	if GameData.is_ai_vs_ai:
+		return false
+	var diff := MatchState.home_score - MatchState.away_score
+	return diff > 0 if GameData.human_side == 1 else diff < 0
 
 ## Anota tiempo perdido (en minutos de partido) para el descuento
 func add_stoppage(minutes: float) -> void:
@@ -883,6 +891,9 @@ func _toggle_pause() -> void:
 		hud.show_pause_menu(true)
 
 func _on_next_cup_round() -> void:
+	if GameData.is_champions_match():
+		_go_main_menu()   # vuelve a la pantalla de la copa
+		return
 	if GameData.advance_cup_round():
 		get_tree().change_scene_to_file("res://scenes/match.tscn")
 	else:
@@ -936,6 +947,10 @@ func _sub_side() -> int:
 
 func _restart_match() -> void:
 	Engine.time_scale = 1.0
+	# Un resultado ya anotado en la copa no se repite
+	if GameData.is_champions_match() and not GameData.champions_pending:
+		_go_main_menu()
+		return
 	get_tree().reload_current_scene()
 
 func _go_main_menu() -> void:
@@ -946,6 +961,8 @@ func _go_main_menu() -> void:
 # === PK SHOOTOUT MODE (func_800820A0) ===
 func _start_pk_shootout() -> void:
 	_pk_active = true
+	# Marcador del partido antes de la tanda (en una vuelta puede no estar empatado)
+	_pk_base = [MatchState.home_score, MatchState.away_score]
 	if rules != null:
 		rules.apply_pending_cards()
 		rules.reset()
@@ -1069,21 +1086,24 @@ func _resolve_pk_turn(scored: bool) -> void:
 	var h_taken: int = _pk_results[0].size()
 	var a_taken: int = _pk_results[1].size()
 	var finished := false
+	var h_goals: int = MatchState.home_score - _pk_base[0]
+	var a_goals: int = MatchState.away_score - _pk_base[1]
 	if h_taken <= 5 and a_taken <= 5:
 		var h_rem := 5 - h_taken
 		var a_rem := 5 - a_taken
-		if MatchState.home_score > MatchState.away_score + a_rem or MatchState.away_score > MatchState.home_score + h_rem:
+		if h_goals > a_goals + a_rem or a_goals > h_goals + h_rem:
 			finished = true
-		elif h_taken == 5 and a_taken == 5 and MatchState.home_score != MatchState.away_score:
+		elif h_taken == 5 and a_taken == 5 and h_goals != a_goals:
 			finished = true
-	elif h_taken == a_taken and MatchState.home_score != MatchState.away_score:
+	elif h_taken == a_taken and h_goals != a_goals:
 		finished = true
 
 	if finished:
 		MatchState.set_phase(MatchState.Phase.FULLTIME)
+		GameData.report_champions(_pk_base, [MatchState.home_score - _pk_base[0], MatchState.away_score - _pk_base[1]])
 		hud.show_half_or_full_time(true)
 		SoundFX.stop_crowd_ambience()
-		var lost := (not GameData.is_ai_vs_ai) and (MatchState.home_score < MatchState.away_score)
+		var lost := _human_lost()
 		SoundFX.play_music("03G_OVER" if lost else "07RESULT")
 	else:
 		_pk_wait_next_timer = 1.8

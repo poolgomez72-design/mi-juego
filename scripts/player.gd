@@ -59,6 +59,7 @@ var _gk_dive_origin_z: float = 0.0
 # --- Authentic WE3 player profile (SLPM_861.62 stat words; levels 1..9) ---
 var stats: Dictionary = {"offense": 6, "defense": 5, "speed": 7, "acceleration": 7, "kick_power": 6, "technique": 6, "header_jump": 6, "stamina": 7, "curve_pass": 5}
 var shirt_number: int = 0
+var shirt_name: String = ""   # nombre que va en la espalda
 var height_cm: int = 178
 var pos_group: String = ""
 var position_code: String = ""   # puesto estilo FIFA: POR, DFC, LD, MCD, DC...
@@ -107,6 +108,9 @@ func apply_profile(rec: Dictionary, p_roster_slot: int = -1) -> void:
 			stats[k] = int(st.get(k, stats[k]))
 	shirt_number = int(rec.get("shirt_number", shirt_number))
 	height_cm = int(rec.get("height_cm", height_cm))
+	shirt_name = str(rec.get("shirt_name", ""))
+	if shirt_name == "":
+		shirt_name = _default_shirt_name(str(rec.get("name", "")))
 	pos_group = str(rec.get("pos_group", ""))
 	position_code = str(rec.get("position", ""))
 	var spd := float(stats["speed"])
@@ -133,6 +137,17 @@ func apply_profile(rec: Dictionary, p_roster_slot: int = -1) -> void:
 	_stam_drain = 1.0 + (6.0 - sta) * 0.15
 	_kick_mul = 1.0 + (kp - 6.0) * 0.06
 	_tech_err_deg = maxf(0.0, 9.0 - tech) * 0.7
+
+## Sin nombre de dorsal: el apellido, o el nombre entero si termina en numero o "Jr".
+static func _default_shirt_name(full: String) -> String:
+	var parts := full.strip_edges().split(" ", false)
+	if parts.is_empty():
+		return ""
+	var last := parts[parts.size() - 1]
+	if last.is_valid_int() or last.to_lower().trim_suffix(".") in ["jr", "junior"]:
+		var whole := full.strip_edges()
+		return whole if whole.length() <= 12 or last.is_valid_int() or parts.size() < 2 else parts[parts.size() - 2].left(12)
+	return last.left(12)
 
 ## WE3 func_80023078: below the stamina threshold max speed drops up to ~7% and acceleration divisor grows 18 -> 28.
 func _fat_spd() -> float:
@@ -231,7 +246,7 @@ func _dress(model: Node) -> void:
 			if mat == null:
 				continue
 			if mat.resource_name.ends_with("jersey"):
-				mi.set_surface_override_material(s, _kit_material(mat, shirt, shorts, shirt_number))
+				mi.set_surface_override_material(s, _kit_material(mat, shirt, shorts, shirt_number, shirt_name))
 			elif mat.resource_name.ends_with("arm"):
 				mi.set_surface_override_material(s, _arm_material(mat, shirt, long_sleeves))
 
@@ -245,8 +260,8 @@ static func _with_texture(base: BaseMaterial3D, img: Image) -> BaseMaterial3D:
 	return mat
 
 ## Camiseta lisa de 1024x1024 con el mismo mapa UV de la base: el dorsal va en la espalda.
-static func _kit_material(base: BaseMaterial3D, shirt: Color, shorts: Color, num: int) -> Material:
-	var key := "kit %s %s %d" % [shirt.to_html(), shorts.to_html(), num]
+static func _kit_material(base: BaseMaterial3D, shirt: Color, shorts: Color, num: int, back_name: String = "") -> Material:
+	var key := "kit %s %s %d %s" % [shirt.to_html(), shorts.to_html(), num, back_name]
 	if _mat_cache.has(key):
 		return _mat_cache[key]
 	var img := Image.create(1024, 1024, false, Image.FORMAT_RGBA8)
@@ -271,8 +286,46 @@ static func _kit_material(base: BaseMaterial3D, shirt: Color, shorts: Color, num
 				var x := (d * 4 + c % 3) * PX
 				var y := (c / 3) * PX
 				img.fill_rect(Rect2i(512 + cols * PX / 2 - x - PX, 240 + 5 * PX / 2 - y - PX, PX, PX), ink)
+	_draw_back_name(img, back_name, Color(0.04, 0.05, 0.12) if shirt.get_luminance() > 0.5 else Color.WHITE)
 	_mat_cache[key] = _with_texture(base, img)
 	return _mat_cache[key]
+
+## Letras de 5x7 puntos: cada numero es una fila (de arriba abajo).
+const LETTERS := {
+	"A": [14,17,17,31,17,17,17], "B": [30,17,17,30,17,17,30], "C": [14,17,16,16,16,17,14], "D": [30,17,17,17,17,17,30],
+	"E": [31,16,16,30,16,16,31], "F": [31,16,16,30,16,16,16], "G": [14,17,16,23,17,17,15], "H": [17,17,17,31,17,17,17],
+	"I": [14,4,4,4,4,4,14], "J": [7,2,2,2,2,18,12], "K": [17,18,20,24,20,18,17], "L": [16,16,16,16,16,16,31],
+	"M": [17,27,21,21,17,17,17], "N": [17,25,21,19,17,17,17], "O": [14,17,17,17,17,17,14], "P": [30,17,17,30,16,16,16],
+	"Q": [14,17,17,17,21,18,13], "R": [30,17,17,30,20,18,17], "S": [15,16,16,14,1,1,30], "T": [31,4,4,4,4,4,4],
+	"U": [17,17,17,17,17,17,14], "V": [17,17,17,17,17,10,4], "W": [17,17,17,21,21,21,10], "X": [17,17,10,4,10,17,17],
+	"Y": [17,17,10,4,4,4,4], "Z": [31,1,2,4,8,16,31], ".": [0,0,0,0,0,12,12], "-": [0,0,0,31,0,0,0],
+	"'": [4,4,0,0,0,0,0], " ": [0,0,0,0,0,0,0],
+	"0": [14,17,19,21,25,17,14], "1": [4,12,4,4,4,4,14], "2": [14,17,1,2,4,8,31], "3": [30,1,1,14,1,1,30],
+	"4": [2,6,10,18,31,2,2], "5": [31,16,30,1,1,17,14], "6": [6,8,16,30,17,17,14], "7": [31,1,2,4,8,8,8],
+	"8": [14,17,17,14,17,17,14], "9": [14,17,17,15,1,2,12],
+}
+const ACCENTS := {"Á": "A", "À": "A", "Â": "A", "Ã": "A", "Ä": "A", "Å": "A", "É": "E", "È": "E", "Ê": "E", "Ë": "E",
+	"Í": "I", "Ì": "I", "Î": "I", "Ï": "I", "Ó": "O", "Ò": "O", "Ô": "O", "Õ": "O", "Ö": "O", "Ø": "O",
+	"Ú": "U", "Ù": "U", "Û": "U", "Ü": "U", "Ñ": "N", "Ç": "C", "Ć": "C", "Č": "C", "Š": "S", "Ž": "Z"}
+
+## Nombre encima del dorsal. Como el numero, va girado 180 grados en la textura.
+static func _draw_back_name(img: Image, text: String, ink: Color) -> void:
+	var glyphs: Array = []
+	for ch in text.to_upper():
+		var plain: String = ACCENTS.get(ch, ch)
+		if LETTERS.has(plain):
+			glyphs.append(LETTERS[plain])
+	if glyphs.is_empty():
+		return
+	var cols := glyphs.size() * 6 - 1
+	var px := clampi(270 / cols, 3, 8)   # ancho de cada punto: los nombres largos se estrechan
+	const PY := 9                        # alto fijo, para que siempre se lea
+	for g in glyphs.size():
+		for row in 7:
+			for col in 5:
+				if int(glyphs[g][row]) & (16 >> col):
+					var x: int = (g * 6 + col) * px
+					img.fill_rect(Rect2i(512 + cols * px / 2 - x - px, 348 + (6 - row) * PY, px, PY), ink)
 
 static func _arm_material(base: BaseMaterial3D, shirt: Color, long_sleeves: bool) -> Material:
 	if not ResourceLoader.exists("res://assets/3d/players/messi/arm_limpio.png"):

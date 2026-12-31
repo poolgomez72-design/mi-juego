@@ -235,6 +235,11 @@ func _activate(mode_id: String) -> void:
 		_open_cups()
 		return
 	GameData.cup_id = ""
+	GameData.agg = [0, 0]
+	if mode_id == "cup:champions":
+		SoundFX.play_sfx("whistle")
+		get_tree().change_scene_to_file(GameData.CHAMPIONS_SCENE)
+		return
 	if mode_id.begins_with("cup:"):
 		GameData.cup_id = mode_id.trim_prefix("cup:")
 		mode_id = "cup"
