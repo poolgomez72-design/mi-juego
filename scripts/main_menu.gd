@@ -8,7 +8,7 @@ const TITLE_DIR := "res://assets/textures/ui_and_bg/TITLE/"
 
 const MODES := [
 	{"id": "exhibition", "label": "PARTIDO RÁPIDO", "desc": "1P vs CPU, 1P vs 2P o CPU vs CPU"},
-	{"id": "world_cup", "label": "COPA DEL MUNDO", "desc": "Torneo internacional Francia '98"},
+	{"id": "cups", "label": "COPAS", "desc": "Copa de Campeones, Sudacup y Eurostars"},
 	{"id": "league", "label": "LIGA", "desc": "Liga internacional"},
 	{"id": "cup", "label": "COPA", "desc": "Eliminación directa"},
 	{"id": "all_star", "label": "ALL-STARS", "desc": "Estrellas del mundo vs estrellas de Europa"},
@@ -21,6 +21,9 @@ var _on_title: bool = true
 var _blink: float = 0.0
 var _title_layer: Control
 var _mode_layer: Control
+var _cups_layer: Control
+var _cups_first: Button
+var _cups_tile: Button
 var _press_start: Label
 var _desc: Label
 var _first_tile: Button
@@ -30,6 +33,7 @@ func _ready() -> void:
 	UI.add_background(self, BG_DIR + "we3_bg_stadium_night.png")
 	_build_title()
 	_build_modes()
+	_build_cups()
 	SoundFX.stop_crowd_ambience()
 	if Engine.has_meta("skip_title"):
 		Engine.remove_meta("skip_title")
@@ -53,7 +57,10 @@ func _input(event: InputEvent) -> void:
 		_show_modes()
 	elif event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		_show_title()
+		if _cups_layer.visible:
+			_close_cups()
+		else:
+			_show_title()
 
 func _show_modes() -> void:
 	_on_title = false
@@ -117,7 +124,10 @@ func _build_modes() -> void:
 	right.add_child(big)
 	for i in range(1, 4):
 		var art: String = ["we3_bg_stadium_night.png", "we3_bg_stadium_day.png", "we3_bg_stadium_night.png"][i - 1]
-		big.add_child(_make_tile(MODES[i], 20, BG_DIR + art))
+		var tile := _make_tile(MODES[i], 20, BG_DIR + art)
+		big.add_child(tile)
+		if MODES[i]["id"] == "cups":
+			_cups_tile = tile
 
 	var grid := GridContainer.new()
 	grid.columns = 2
@@ -134,6 +144,62 @@ func _build_modes() -> void:
 	root.add_child(bar)
 	_desc = UI.label(MODES[0]["desc"], 18, UI.MUTED)
 	bar.add_child(_desc)
+
+## Submenu de copas
+func _build_cups() -> void:
+	var margin := MarginContainer.new()
+	for side in ["left", "right"]:
+		margin.add_theme_constant_override("margin_" + side, 64)
+	for side in ["top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 32)
+	add_child(UI.full_rect(margin))
+	_cups_layer = margin
+	_cups_layer.visible = false
+
+	var root := VBoxContainer.new()
+	root.add_theme_constant_override("separation", 18)
+	margin.add_child(root)
+	root.add_child(UI.label("MENÚ PRINCIPAL", 18, UI.ACCENT, 0.9, 0.2))
+	root.add_child(UI.label("COPAS", 44, UI.TEXT, 1.2, 0.2))
+
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 14)
+	root.add_child(row)
+
+	var bar := PanelContainer.new()
+	bar.add_theme_stylebox_override("panel", UI.box(UI.PANEL, UI.ACCENT, 0, 8, 12))
+	var desc := UI.label("", 18, UI.MUTED)
+	bar.add_child(desc)
+
+	var arts := ["we3_bg_stadium_night.png", "we3_bg_stadium_day.png", "we3_bg_stadium_night.png"]
+	var ids: Array = GameData.CUPS.keys()
+	for i in range(ids.size()):
+		var id: String = ids[i]
+		var cup: Dictionary = GameData.CUPS[id]
+		var tile := _make_tile({"id": "cup:" + id, "label": cup["name"], "desc": cup["desc"]}, 24, BG_DIR + arts[i])
+		tile.focus_entered.connect(func(): desc.text = cup["desc"])
+		row.add_child(tile)
+		if i == 0:
+			_cups_first = tile
+
+	root.add_child(bar)
+	var back := UI.button("VOLVER", 20)
+	back.custom_minimum_size = Vector2(180, 50)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	back.pressed.connect(_close_cups)
+	root.add_child(back)
+
+func _open_cups() -> void:
+	_mode_layer.visible = false
+	_cups_layer.visible = true
+	SoundFX.play_sfx("kick")
+	_cups_first.grab_focus.call_deferred()
+
+func _close_cups() -> void:
+	_cups_layer.visible = false
+	_mode_layer.visible = true
+	_cups_tile.grab_focus.call_deferred()
 
 func _make_tile(mode: Dictionary, font_size: int, art: String = "") -> Button:
 	var b := UI.button(mode["label"], font_size)
@@ -165,8 +231,23 @@ func _make_tile(mode: Dictionary, font_size: int, art: String = "") -> Button:
 	return b
 
 func _activate(mode_id: String) -> void:
+	if mode_id == "cups":
+		_open_cups()
+		return
+	GameData.cup_id = ""
+	if mode_id.begins_with("cup:"):
+		GameData.cup_id = mode_id.trim_prefix("cup:")
+		mode_id = "cup"
+		# Local y visita deben ser equipos de la copa elegida
+		var pool := GameData.cup_pool()
+		if not GameData.home_team_id in pool:
+			GameData.home_team_id = pool[0]
+			GameData.home_formation_manual = false
+		if not GameData.away_team_id in pool or GameData.away_team_id == GameData.home_team_id:
+			GameData.away_team_id = pool[1] if pool[0] == GameData.home_team_id else pool[0]
+			GameData.away_formation_manual = false
 	GameData.game_mode = mode_id
-	GameData.extra_time_enabled = mode_id in ["world_cup", "cup"]
+	GameData.extra_time_enabled = mode_id == "cup"
 	GameData.cup_active = false
 	GameData.is_ai_vs_ai = false
 	GameData.is_two_player = false

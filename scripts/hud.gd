@@ -190,7 +190,7 @@ func show_half_or_full_time(is_fulltime: bool) -> void:
 				title = "%s: ¡GANASTE!" % GameData.get_cup_round_name()
 				primary = "SIGUIENTE\nRONDA"
 			elif won:
-				title = "¡CAMPEÓN!"
+				title = "¡CAMPEÓN! %s" % GameData.get_cup_name()
 			else:
 				title = "ELIMINADO (%s)" % GameData.get_cup_round_name()
 	elif MatchState.current_half >= 2:
@@ -210,6 +210,8 @@ func _process(delta: float) -> void:
 	var length_min := 45 if half <= 2 else 15
 	var secs := start_min * 60 + int(clampf(MatchState.match_elapsed_real / half_dur, 0.0, 1.0) * length_min * 60)
 	_clock_label.text = "%02d:%02d" % [secs / 60, secs % 60]
+	if MatchState.added_minutes > 0 and MatchState.match_elapsed_real >= half_dur:
+		_clock_label.text = "%d' +%d" % [start_min + length_min, MatchState.added_minutes]
 	var half_names := {1: "1T", 2: "2T", 3: "P1", 4: "P2"}
 	_half_label.text = str(half_names.get(half, "2T")) + (" x2" if Engine.time_scale > 1.5 else "")
 	_added_badge.visible = MatchState.match_elapsed_real > half_dur and MatchState.phase == MatchState.Phase.OPEN_PLAY
@@ -284,7 +286,7 @@ func _process(delta: float) -> void:
 func _update_nameplate(p: Player, pos_lbl: Label, name_lbl: Label, card_rect: ColorRect, stam_bar: ProgressBar, pow_bar: ProgressBar) -> void:
 	var role_names: Array[String] = ["POR", "DEF", "MED", "DEL"]
 	pos_lbl.visible = true
-	pos_lbl.text = "%d  %s" % [p.shirt_number if p.shirt_number > 0 else p.slot_index + 1, role_names[clampi(p.role, 0, 3)]]
+	pos_lbl.text = "%d  %s" % [p.shirt_number if p.shirt_number > 0 else p.slot_index + 1, p.position_code if p.position_code != "" else role_names[clampi(p.role, 0, 3)]]
 	name_lbl.text = p.player_name.to_upper()
 	card_rect.visible = p.yellow_cards > 0
 	stam_bar.visible = true

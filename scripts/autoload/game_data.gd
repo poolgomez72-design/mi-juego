@@ -1,8 +1,6 @@
 extends Node
 ## Global database and match configuration for WE3 Redux.
 
-const DB_PATH := "res://assets/database/players_database.json"
-const TACTICS_PATH := "res://assets/database/team_tactics.json"
 const KIT_DIR := "res://assets/textures/team_kits/"
 const EXTRA_KIT_DIR := "res://assets/textures/team_kits_extra/"
 const ANIM_INDEX_PATH := "res://assets/3d/animations/INDEX.json"
@@ -53,6 +51,14 @@ var away_formation_manual: bool = false
 
 # Cup / World Cup knockout progression (0=Quarter-Final, 1=Semi-Final, 2=Final)
 var cup_active: bool = false
+var cup_id: String = ""   # "champions", "sudacup", "eurostars" o "" (copa libre)
+
+# Equipos de cada copa (rangos de team_id en players_database.json)
+const CUPS := {
+	"champions": {"name": "COPA DE CAMPEONES", "desc": "Todas las selecciones del mundo", "from": 0, "to": 39},
+	"sudacup": {"name": "SUDACUP", "desc": "Selecciones de Sudamérica", "from": 30, "to": 34},
+	"eurostars": {"name": "EUROSTARS", "desc": "Selecciones de Europa", "from": 0, "to": 21},
+}
 var cup_round: int = 0
 var cup_opponents: Array[int] = []
 var team_condition: Array[int] = [2, 2]  # 0=Bad(↓), 1=Poor(↘), 2=Normal(→), 3=Good(↗), 4=Top(↑)
@@ -63,7 +69,7 @@ func start_cup_tournament(player_tid: int) -> void:
 	cup_opponents.clear()
 	extra_time_enabled = true
 	var pool: Array[int] = []
-	for tid in range(mini(40, teams.size())):
+	for tid in cup_pool():
 		if tid != player_tid:
 			pool.append(tid)
 	pool.shuffle()
@@ -71,6 +77,17 @@ func start_cup_tournament(player_tid: int) -> void:
 		cup_opponents.append(pool[i])
 	if not cup_opponents.is_empty():
 		away_team_id = cup_opponents[0]
+
+## Equipos que pueden jugar la copa elegida
+func cup_pool() -> Array[int]:
+	var cup: Dictionary = CUPS.get(cup_id, {"from": 0, "to": 39})
+	var pool: Array[int] = []
+	for tid in range(cup["from"], mini(cup["to"] + 1, teams.size())):
+		pool.append(tid)
+	return pool
+
+func get_cup_name() -> String:
+	return str(CUPS.get(cup_id, {}).get("name", "COPA"))
 
 func advance_cup_round() -> bool:
 	cup_round += 1
@@ -87,24 +104,11 @@ func get_cup_round_name() -> String:
 func _ready() -> void:
 	_ensure_p2_input_actions()
 	_load_teams()
-	_load_tactics()
 	_load_kit_map()
 	_load_extra_kit_map()
 	_load_anim_index()
-	_load_flag_shapes()
+	refresh_looks()
 	_validate_default_teams()
-
-func _load_flag_shapes() -> void:
-	const PATH := "res://assets/database/flag_shapes.json"
-	if not FileAccess.file_exists(PATH):
-		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(PATH))
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return
-	_flag_cells = parsed.get("cells", [])
-	for entry in parsed.get("teams", []):
-		if typeof(entry) == TYPE_DICTIONARY:
-			_flag_shape_by_id[int(entry.get("team_id", -1))] = int(entry.get("flag_shape", 0))
 
 func get_team_flag_texture(tid: int) -> Texture2D:
 	if _flag_tex_cache.has(tid):
@@ -209,16 +213,92 @@ func return_to_main_menu() -> void:
 	if get_tree() != null:
 		get_tree().change_scene_to_file(return_scene)
 
+# --- Base de datos: un solo archivo ("database") que se edita con editor_database.html ---
+# Formato cifrado: "MJD2" + IV (16) + AES-256-CBC(gzip(JSON)) + HMAC-SHA256 (32)
+# Las claves son las mismas que usa editor_database.html. No publiques ninguno de los dos.
+const DB_KEY := "f46f271da61ca34b40c37306f9d3652cbde0b457feb333b2745c4fc7cc0837a3"
+const DB_MAC := "6e93cc5e7edf8655d732153e9adededd8ed634ae4baf83e1b15057aa04a9f5ef"
+var leagues: Array = []   # nombres de ligas, en el orden del menu
+
+# Puestos estilo FIFA y la linea (GK/DF/MF/FW) a la que pertenece cada uno
+const POSITION_GROUPS := {"POR": "GK", "DFC": "DF", "LD": "DF", "LI": "DF", "CAD": "DF", "CAI": "DF",
+	"MCD": "MF", "MC": "MF", "MCO": "MF", "MD": "MF", "MI": "MF", "ED": "FW", "EI": "FW", "SD": "FW", "DC": "FW"}
+const DEFAULT_POSITION := {"GK": "POR", "DF": "DFC", "MF": "MC", "FW": "DC"}
+
+## Cada jugador se guarda una sola vez (db.players) y cada equipo lo referencia en "squad",
+## asi el mismo jugador puede estar en su seleccion y en su club.
+func _expand_squads(all_players: Dictionary) -> void:
+	for t in teams:
+		if t.has("squad"):
+			var list: Array = []
+			for entry: Dictionary in t["squad"]:
+				var p: Dictionary = all_players[str(entry["p"])].duplicate(true)
+				p["slot"] = list.size()
+				p["shirt_number"] = int(entry["number"])
+				list.append(p)
+			t["players"] = list
+		for p: Dictionary in t.get("players", []):
+			if POSITION_GROUPS.has(p.get("position", "")):
+				p["pos_group"] = POSITION_GROUPS[p["position"]]
+			else:
+				p["position"] = DEFAULT_POSITION.get(p.get("pos_group", "MF"), "MC")
+
+## Solo la base que va dentro del juego; sirve con o sin la extension .bin
+func _database_path() -> String:
+	for path in ["res://database", "res://database.bin"]:
+		if FileAccess.file_exists(path):
+			return path
+	return ""
+
+## Devuelve el JSON descifrado, o "" si el archivo fue alterado o no es valido
+static func _decrypt_database(bytes: PackedByteArray) -> String:
+	if bytes.size() < 68 or bytes.slice(0, 4).get_string_from_ascii() != "MJD2":
+		return ""
+	var body := bytes.slice(0, bytes.size() - 32)
+	var hmac := HMACContext.new()
+	hmac.start(HashingContext.HASH_SHA256, DB_MAC.hex_decode())
+	hmac.update(body)
+	if not Crypto.new().constant_time_compare(hmac.finish(), bytes.slice(bytes.size() - 32)):
+		return ""
+	var aes := AESContext.new()
+	aes.start(AESContext.MODE_CBC_DECRYPT, DB_KEY.hex_decode(), body.slice(4, 20))
+	var plain := aes.update(body.slice(20))
+	aes.finish()
+	plain.resize(plain.size() - plain[plain.size() - 1])   # relleno PKCS7
+	return plain.decompress_dynamic(-1, FileAccess.COMPRESSION_GZIP).get_string_from_utf8()
+
 func _load_teams() -> void:
-	if not FileAccess.file_exists(DB_PATH):
-		push_error("GameData: Missing players_database.json at %s" % DB_PATH)
+	var path := _database_path()
+	if path == "":
+		push_error("GameData: falta el archivo 'database'")
 		return
-	var text := FileAccess.get_file_as_string(DB_PATH)
-	var parsed: Variant = JSON.parse_string(text)
-	if typeof(parsed) == TYPE_DICTIONARY and parsed.has("teams"):
-		for t in parsed["teams"]:
-			if typeof(t) == TYPE_DICTIONARY:
-				teams.append(t)
+	var text := _decrypt_database(FileAccess.get_file_as_bytes(path))
+	if text == "":
+		push_error("GameData: %s fue modificado o no es una base de datos valida" % path)
+		return
+	var db: Variant = JSON.parse_string(text)
+	if typeof(db) != TYPE_DICTIONARY:
+		push_error("GameData: %s esta danado" % path)
+		return
+	teams.assign(db.get("teams", []))
+	leagues = db.get("leagues", [])
+	_flag_cells = db.get("flag_cells", [])
+	_expand_squads(db.get("players", {}))
+	for t in teams:
+		var tid := int(t["team_id"])
+		tactics_by_id[tid] = t.get("tactics", {})
+		_flag_shape_by_id[tid] = int(t.get("flag_shape", 0))
+
+## Los equipos creados en el editor usan camiseta y colores de otro equipo
+func refresh_looks() -> void:
+	for t in teams:
+		if not t.has("kit_from"):
+			continue
+		var tid := int(t["team_id"])
+		var src := int(t["kit_from"])
+		for map: Dictionary in [kit_files_by_id, extra_kit_files_by_id]:
+			if map.has(src):
+				map[tid] = map[src]
 
 func _load_kit_map() -> void:
 	var dir := DirAccess.open(KIT_DIR)
@@ -266,15 +346,6 @@ func get_team_abbr(team_id: int) -> String:
 	var t := get_team(team_id)
 	var name: String = str(t.get("team_name", "TEA"))
 	return name.substr(0, 3).to_upper()
-
-func _load_tactics() -> void:
-	if not FileAccess.file_exists(TACTICS_PATH):
-		return
-	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(TACTICS_PATH))
-	if typeof(parsed) == TYPE_DICTIONARY and parsed.has("teams"):
-		for t in parsed["teams"]:
-			if typeof(t) == TYPE_DICTIONARY and t.has("team_id"):
-				tactics_by_id[int(t["team_id"])] = t
 
 func _load_extra_kit_map() -> void:
 	var dir := DirAccess.open(EXTRA_KIT_DIR)

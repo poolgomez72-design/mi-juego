@@ -17,7 +17,6 @@ const BENCH_CARD := Vector2(106, 122)
 const MAX_SUBS := 5
 const WARN := Color("ffb020")
 const DANGER := Color("ff4d6d")
-const POS_NAMES := {"GK": "POR", "DF": "DEF", "MF": "MED", "FW": "DEL"}
 const POS_COLORS := {"GK": Color("ffb020"), "DF": Color("19e6ff"), "MF": Color("c6ff1a"), "FW": Color("ff4d6d")}
 
 var players: Array[Player] = []
@@ -635,7 +634,7 @@ class CardButton extends Button:
 
 		# puesto y bandera
 		draw_style_box(UI.box(POS_COLORS.get(group, UI.MUTED), Color.TRANSPARENT, 0, 4, 0), Rect2(3, 3, 29, 14))
-		draw_string(f, Vector2(3, 14), str(POS_NAMES.get(group, group)), HORIZONTAL_ALIGNMENT_CENTER, 29, 10, UI.DARK)
+		draw_string(f, Vector2(3, 14), str(record.get("position", "")), HORIZONTAL_ALIGNMENT_CENTER, 29, 10, UI.DARK)
 		var flag := GameData.get_team_flag_texture(team_id)
 		if flag != null:
 			draw_texture_rect(flag, Rect2(w - 23, 3, 20, 14), false)

@@ -25,6 +25,7 @@ var home_score: int = 0
 var away_score: int = 0
 var current_half: int = 1
 var match_elapsed_real: float = 0.0
+var added_minutes: int = 0  # descuento anunciado en la parte actual (0 = aun no)
 var phase: Phase = Phase.KICKOFF
 var kickoff_team: int = 0  # 0 = Home, 1 = Away
 var last_touch_team: int = 0
@@ -56,6 +57,7 @@ func reset_match() -> void:
 	away_score = 0
 	current_half = 1
 	match_elapsed_real = 0.0
+	added_minutes = 0
 	phase = Phase.KICKOFF
 	kickoff_team = 0
 	last_touch_team = 0

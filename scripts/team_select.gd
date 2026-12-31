@@ -5,14 +5,6 @@ const UI := preload("res://scripts/ui/fifa_ui.gd")
 const Hub := preload("res://scripts/ui/prematch_hub.gd")
 const BG_DIR := "res://assets/textures/ui_and_bg/BACKGROUNDS/"
 # Continentes segun los team_id de la base de datos actual
-const REGIONS := [
-	{"name": "EUROPA", "from": 0, "to": 21},
-	{"name": "ÁFRICA", "from": 22, "to": 26},
-	{"name": "SUDAMÉRICA", "from": 30, "to": 34},
-	{"name": "CENTRO Y NORTEAMÉRICA", "from": 27, "to": 29},
-	{"name": "ASIA Y OCEANÍA", "from": 35, "to": 39},
-	{"name": "ALL STARS", "from": 40, "to": 42},
-]
 
 var _cards: Array[Dictionary] = [{}, {}]
 var _teams_page: Control
@@ -637,22 +629,21 @@ func _show_page(setup: bool) -> void:
 	if setup:
 		_setup_page.open()
 	var mode_names := {"world_cup": "COPA DEL MUNDO", "cup": "COPA", "league": "LIGA", "option": "AJUSTES", "exhibition": "PARTIDO RÁPIDO"}
+	if GameData.game_mode == "cup":
+		mode_names["cup"] = GameData.get_cup_name()
 	_title.text = "%s  /  %s" % [mode_names.get(GameData.game_mode, "PARTIDO"), "PREPARACIÓN" if setup else "SELECCIÓN DE EQUIPOS"]
 	if not setup:
 		_wire_teams()
 		(_cards[GameData.human_side]["team_row"] as Control).grab_focus.call_deferred()
 
 func _region_of(tid: int) -> int:
-	for i in range(REGIONS.size()):
-		if tid >= REGIONS[i]["from"] and tid <= REGIONS[i]["to"]:
-			return i
-	return 0
+	return maxi(0, GameData.leagues.find(GameData.get_team(tid).get("league", "")))
 
 func _region_teams(region: int) -> Array[int]:
 	var ids: Array[int] = []
 	for t in GameData.teams:
 		var tid := int(t.get("team_id", -1))
-		if _region_of(tid) == region:
+		if _region_of(tid) == region and (GameData.cup_id == "" or tid in GameData.cup_pool()):
 			ids.append(tid)
 	return ids
 
@@ -682,8 +673,8 @@ func _cycle_region(side: int, dir: int) -> void:
 	var current := GameData.home_team_id if side == 0 else GameData.away_team_id
 	var other := GameData.away_team_id if side == 0 else GameData.home_team_id
 	var region := _region_of(current)
-	for i in range(REGIONS.size()):
-		region = posmod(region + dir, REGIONS.size())
+	for i in range(GameData.leagues.size()):
+		region = posmod(region + dir, GameData.leagues.size())
 		for tid in _region_teams(region):
 			if tid != other:
 				_set_team(side, tid)
@@ -717,7 +708,7 @@ func _refresh() -> void:
 		var tid := GameData.home_team_id if side == 0 else GameData.away_team_id
 		var card: Dictionary = _cards[side]
 		var tname := str(GameData.get_team(tid).get("team_name", "Team"))
-		(card["region"] as Label).text = REGIONS[_region_of(tid)]["name"]
+		(card["region"] as Label).text = str(GameData.leagues[_region_of(tid)])
 		(card["name"] as Label).text = "Secret Team" if tname.begins_with("All Stars /") else tname
 		(card["flag"] as TextureRect).texture = GameData.get_team_flag_texture(tid)
 		var ratings := _ratings(tid)

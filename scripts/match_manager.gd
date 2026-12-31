@@ -122,6 +122,7 @@ static func assign_lineup(roster: Array, template: Array) -> Array[int]:
 					used[picked] = true
 					out[s] = picked
 					break
+	_order_by_side(roster, template, out)
 	# Safety net: any unfilled slot takes the next unused roster entry
 	for s in range(out.size()):
 		if out[s] < 0:
@@ -131,6 +132,29 @@ static func assign_lineup(roster: Array, template: Array) -> Array[int]:
 					out[s] = i
 					break
 	return out
+
+## Dentro de cada linea, los de puesto izquierdo (LI, MI, EI) van a la izquierda y los derechos a la derecha
+static func _order_by_side(roster: Array, template: Array, out: Array[int]) -> void:
+	const SIDES := {"LI": -1, "CAI": -1, "MI": -1, "EI": -1, "LD": 1, "CAD": 1, "MD": 1, "ED": 1}
+	for role_idx in range(1, 4):
+		var slots: Array = []
+		var picked: Array = []
+		var has_side := false
+		for s in range(template.size()):
+			if int(template[s]["role"]) == role_idx and out[s] >= 0:
+				slots.append(s)
+				picked.append(out[s])
+				has_side = has_side or SIDES.has(roster[out[s]].get("position", ""))
+		if not has_side:
+			continue
+		slots.sort_custom(func(a, b): return float(template[a]["z"]) < float(template[b]["z"]))
+		var ordered: Array = []
+		for side in [-1, 0, 1]:
+			for i: int in picked:
+				if SIDES.get(roster[i].get("position", ""), 0) == side:
+					ordered.append(i)
+		for k in range(slots.size()):
+			out[slots[k]] = ordered[k]
 
 ## Los 11 de un equipo para una formacion (indices del plantel, en orden de puesto).
 ## Respeta los cambios hechos en "Gestion del equipo".
@@ -172,6 +196,7 @@ var _pending_restart_team: int = 0
 var _pending_restart_type: String = ""
 var _pre_pause_phase: MatchState.Phase = MatchState.Phase.OPEN_PLAY
 var _injury_stall_timer: float = 0.0
+var _stoppage_minutes: float = 0.0   # tiempo perdido acumulado en esta parte
 var _crowd_excited: bool = false
 var _replay_buffer: Array[Dictionary] = []
 var _is_replaying: bool = false
@@ -466,7 +491,13 @@ func _process(delta: float) -> void:
 	# WE3 smart end-of-half / injury-time whistle (func_80076E7C.c):
 	# Blow immediately in midfield (|x| < 22m), but allow attacking plays in final third until stalled > 2.2s
 	var half_dur := GameData.half_duration_seconds * (0.3333 if MatchState.current_half >= 3 else 1.0)
-	if GameData.game_mode != "training" and MatchState.match_elapsed_real >= half_dur and not MatchRules.is_clock_stopped():
+	var length_min := 45.0 if MatchState.current_half <= 2 else 15.0
+	if GameData.game_mode != "training" and MatchState.match_elapsed_real >= half_dur and MatchState.added_minutes == 0:
+		MatchState.added_minutes = clampi(1 + int(_stoppage_minutes), 1, 6 if length_min > 15.0 else 3)
+		hud.show_banner("TIEMPO AÑADIDO: +%d" % MatchState.added_minutes, 1.8)
+		MatchState.log_event("Added time +%d" % MatchState.added_minutes)
+	var end_time: float = half_dur + MatchState.added_minutes * half_dur / length_min
+	if GameData.game_mode != "training" and MatchState.match_elapsed_real >= end_time and not MatchRules.is_clock_stopped():
 		var should_whistle := false
 		if bx_abs < 22.0:
 			should_whistle = true
@@ -486,6 +517,7 @@ func _process(delta: float) -> void:
 
 		if should_whistle:
 			_injury_stall_timer = 0.0
+			rules.apply_pending_cards()
 			Engine.time_scale = 1.0
 			SoundFX.play_sfx("whistle_long")
 			if MatchState.current_half == 1 or MatchState.current_half == 3:
@@ -516,6 +548,10 @@ func _process(delta: float) -> void:
 						pl._play_anim("ending_celebrate", 0.12)
 					else:
 						pl._play_anim("ending_idle", 0.12)
+
+## Anota tiempo perdido (en minutos de partido) para el descuento
+func add_stoppage(minutes: float) -> void:
+	_stoppage_minutes += minutes
 
 func _update_human_switching() -> void:
 	if GameData.is_ai_vs_ai:
@@ -644,6 +680,8 @@ func _on_goal_detected(scoring_team: int) -> void:
 	var scorer := MatchState.last_touch_player_name
 	if scorer == "":
 		scorer = GameData.get_team_abbr(GameData.home_team_id if scoring_team == 0 else GameData.away_team_id)
+	rules.apply_pending_cards()
+	add_stoppage(1.0)
 	MatchState.record_goal(scoring_team, scorer)
 	_is_replaying = false
 	_phase_timer = 1.6
@@ -691,6 +729,7 @@ func _on_out_of_bounds(event_type: String, restart_pos: Vector3, restart_team: i
 		return
 	if MatchState.phase != MatchState.Phase.OPEN_PLAY:
 		return
+	rules.apply_pending_cards()
 	_pending_restart_type = event_type
 	if _main_ref != null and event_type in ["foul", "penalty", "offside", "indirect"]:
 		_main_ref.trigger_signal("celebrate", 1.1)
@@ -711,6 +750,9 @@ func _on_out_of_bounds(event_type: String, restart_pos: Vector3, restart_team: i
 	_phase_timer = 1.1
 	SoundFX.play_sfx("whistle")
 	SoundFX.play_commentary("foul" if event_type == "indirect" else event_type)
+	var calls := {"foul": "FALTA", "penalty": "¡PENAL!", "offside": "FUERA DE JUEGO", "indirect": "TIRO LIBRE INDIRECTO"}
+	if calls.has(event_type):
+		hud.show_banner(calls[event_type], 1.4)
 	match event_type:
 		"throw_in":
 			MatchState.set_phase(MatchState.Phase.OUT_THROW_IN)
@@ -850,6 +892,8 @@ func _start_second_half() -> void:
 	hud.show_pause_menu(false)
 	MatchState.current_half += 1
 	MatchState.match_elapsed_real = 0.0
+	MatchState.added_minutes = 0
+	_stoppage_minutes = 0.0
 	MatchState.half_changed.emit(MatchState.current_half)
 	_setup_kickoff(1 if (MatchState.current_half % 2 == 0) else 0)
 	SoundFX.stop_music()
@@ -873,6 +917,8 @@ func _on_substitution_requested(starter_slot: int, bench_idx: int) -> void:
 			target_p = p
 	if target_p == null:
 		return
+	rules.forget_pending_card(target_p)
+	add_stoppage(0.5)
 	MatchState.subbed_out[side].append(target_p.roster_slot)
 	var old_name := target_p.player_name
 	var rec: Dictionary = roster[bench_idx]
@@ -901,6 +947,7 @@ func _go_main_menu() -> void:
 func _start_pk_shootout() -> void:
 	_pk_active = true
 	if rules != null:
+		rules.apply_pending_cards()
 		rules.reset()
 	_pk_kick_index = 0
 	_pk_kicker_order_idx = [0, 0]

@@ -440,7 +440,7 @@ func _refresh_info() -> void:
 			var st: Dictionary = p.get("stats", {})
 			for k in sums.keys():
 				sums[k] += int(st.get(k, 0))
-			lines.append("#%-2d %-10s %s  O%d D%d S%d" % [int(p.get("shirt_number", i + 1)), str(p.get("name", "")), str(p.get("pos_group", "")), int(st.get("offense", 0)), int(st.get("defense", 0)), int(st.get("speed", 0))])
+			lines.append("#%-2d %-10s %s  O%d D%d S%d" % [int(p.get("shirt_number", i + 1)), str(p.get("name", "")), str(p.get("position", "")), int(st.get("offense", 0)), int(st.get("defense", 0)), int(st.get("speed", 0))])
 		avg_lbl.text = "%s  |  OFF %.1f  DEF %.1f  SPD %.1f  TEC %.1f" % [active_form, sums["offense"] / float(maxi(n, 1)), sums["defense"] / float(maxi(n, 1)), sums["speed"] / float(maxi(n, 1)), sums["technique"] / float(maxi(n, 1))]
 		info.text = "\n".join(lines)
 

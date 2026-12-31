@@ -425,7 +425,7 @@ func _refresh_list() -> void:
 		if i in starters:
 			continue
 		var r: Dictionary = roster[i]
-		var text := "%2d  %s  %s" % [int(r.get("shirt_number", i + 1)), str(r.get("pos_group", "")), _short_name(str(r.get("name", "")))]
+		var text := "%2d  %s  %s" % [int(r.get("shirt_number", i + 1)), str(r.get("position", "")), _short_name(str(r.get("name", "")))]
 		_list_box.add_child(_list_row(text, int(ovr_of.call(r)), i == _sel_bench, _pick_bench.bind(i)))
 	if focused >= 0 and focused < _list_box.get_child_count():
 		(_list_box.get_child(focused) as Control).grab_focus.call_deferred()
@@ -540,7 +540,7 @@ func _lineup(side: int) -> Array:
 		out.append({
 			"x": float(template[i]["x"]), "z": float(template[i]["z"]),
 			"num": int(p.get("shirt_number", ids[i] + 1)), "name": _short_name(str(p.get("name", ""))),
-			"pos": str(p.get("pos_group", "")), "ovr": int(ovr_of.call(p)),
+			"pos": str(p.get("position", "")), "ovr": int(ovr_of.call(p)),
 		})
 	return out
 
@@ -783,8 +783,8 @@ class LineupPitch extends Control:
 				draw_arc(pos, 23.0, 0.0, TAU, 32, Color("19e6ff"), 5.0, true)
 				draw_arc(pos, 27.0, 0.0, TAU, 32, Color.WHITE, 2.0, true)
 			draw_circle(pos, 17.0, Color(1, 1, 1, 0.9))
-			draw_circle(pos, 14.5, Color("f5c518") if p["pos"] == "GK" else team_color)
-			var num_col := Color("070b1c") if p["pos"] == "GK" else ink
+			draw_circle(pos, 14.5, Color("f5c518") if p["pos"] == "POR" else team_color)
+			var num_col := Color("070b1c") if p["pos"] == "POR" else ink
 			draw_string(f, pos + Vector2(-17, 5), str(p["num"]), HORIZONTAL_ALIGNMENT_CENTER, 34, 14, num_col)
 			draw_rect(Rect2(pos + Vector2(-46, 18), Vector2(92, 17)), Color(0.03, 0.05, 0.12, 0.88))
 			draw_string(f, pos + Vector2(-44, 31), str(p["name"]), HORIZONTAL_ALIGNMENT_CENTER, 66, 12, Color.WHITE)

@@ -4,6 +4,9 @@ extends Node
 ## Lo crea MatchManager; los demas lo consultan con las funciones estaticas.
 
 const WALL_DIST := 9.15
+const GK_HOLD_LIMIT := 8.0        # portero con el balon en las manos -> corner
+const RESTART_GRACE := 5.0        # espera tolerada antes de que el arbitro empiece a contar
+const RESTART_COUNT := 5          # cuenta visible en saque de banda y de meta
 
 static var current: Node = null
 
@@ -17,6 +20,9 @@ var _restart_time: float = 0.0
 
 # Portero con el balon en las manos
 var holder: Player = null
+var _hold_time: float = 0.0
+var _count_shown: int = 0
+var _pending_cards: Array = []    # tarjetas guardadas mientras se aplica la ventaja
 
 # Toques
 var _offside_set: Array = []
@@ -83,6 +89,9 @@ func reset() -> void:
 	restart_type = ""
 	taker = null
 	holder = null
+	_hold_time = 0.0
+	_count_shown = 0
+	_pending_cards.clear()
 	_offside_set.clear()
 	_deliberate_team = -1
 	_double_touch = null
@@ -111,7 +120,11 @@ func on_gain(p: Player) -> void:
 	_clear_after_touch(p)
 	_offside_set.clear()
 	var hands := p.role == Player.Role.GK and in_own_area(p) and _deliberate_team != p.team_side
-	holder = p if hands else null
+	var new_holder: Player = p if hands else null
+	if new_holder != holder:
+		_hold_time = 0.0
+		_count_shown = 0
+	holder = new_holder
 	_deliberate_team = -1
 
 func _clear_after_touch(p: Player) -> void:
@@ -184,21 +197,49 @@ func foul(offender: Player, carrier: Player, severity: int) -> void:
 	# Ocasion manifiesta de gol: roja fuera del area, amarilla si es penal
 	if _is_clear_chance(carrier, def_goal_x):
 		severity = maxi(severity, 2 if penalty else 3)
-	offender._apply_foul_card(severity)
+	# Una segunda amarilla detiene el juego: no hay ventaja
+	var second_yellow := severity == 2 and offender.yellow_cards >= 1
+	var advantage := not penalty and severity < 3 and not second_yellow and carrier.has_ball() and carrier.global_position.x * signf(def_goal_x) > 0.0
+	mm.add_stoppage(0.5 if penalty else 0.2)
 	if mm._main_ref != null:
 		mm._main_ref.go_to(carrier.global_position, 1.6)
-		if severity >= 2:
-			mm._main_ref.show_card(Color(0.95, 0.15, 0.12) if offender.is_sent_off else Color(1.0, 0.85, 0.1))
+	if severity >= 2:
+		if advantage:
+			_pending_cards.append([offender, severity])   # se muestra en la siguiente interrupcion
+		else:
+			_book(offender, severity)
 	if penalty:
 		var pen_x := def_goal_x - signf(def_goal_x) * 11.0
 		mm._on_out_of_bounds("penalty", Vector3(pen_x, 0.0, 0.0), carrier.team_side)
-	elif severity < 3 and carrier.has_ball() and carrier.global_position.x * signf(def_goal_x) > 0.0:
+	elif advantage:
+		mm.hud.show_banner("¡VENTAJA! Siga el juego", 1.4)
+		if mm._main_ref != null:
+			mm._main_ref.trigger_signal("celebrate", 0.9)
 		_adv_time = 2.0
 		_adv_spot = carrier.global_position
 		_adv_team = carrier.team_side
 		carrier.action_lock_timer = 0.0
 	else:
 		mm._on_out_of_bounds("foul", carrier.global_position, carrier.team_side)
+
+func _book(offender: Player, severity: int) -> void:
+	if offender.is_sent_off:
+		return
+	offender._apply_foul_card(severity)
+	mm.add_stoppage(0.5)
+	if mm._main_ref != null:
+		mm._main_ref.show_card(Color(0.95, 0.15, 0.12) if offender.is_sent_off else Color(1.0, 0.85, 0.1))
+
+## Muestra las tarjetas pendientes al detenerse el juego
+func apply_pending_cards() -> void:
+	var cards := _pending_cards.duplicate()
+	_pending_cards.clear()
+	for c: Array in cards:
+		_book(c[0], c[1])
+
+## El jugador sustituido se lleva su amonestacion pendiente
+func forget_pending_card(p: Player) -> void:
+	_pending_cards = _pending_cards.filter(func(c: Array) -> bool: return c[0] != p)
 
 func _is_clear_chance(carrier: Player, goal_x: float) -> bool:
 	if not carrier.has_ball() or absf(carrier.global_position.x - goal_x) > 30.0 or absf(carrier.global_position.z) > 18.0:
@@ -247,6 +288,7 @@ func begin_restart(type: String, p: Player, pos: Vector3) -> void:
 	spot = pos
 	holder = null
 	_restart_time = 0.0
+	_count_shown = 0
 	_offside_set.clear()
 	_double_touch = null
 	_no_goal_taker = null
@@ -427,7 +469,33 @@ func _process_restart(delta: float) -> void:
 			_restart_time = 0.0
 			_ai_take()
 		return
-	# Sin cuenta regresiva ni saque automatico: el jugador saca cuando quiera
+	# Regla 2026/27: banda y meta demorados tienen cuenta de 5. No hay saque automatico.
+	if restart_type in ["throw_in", "goal_kick"] and GameData.game_mode != "training":
+		var left := RESTART_GRACE + RESTART_COUNT - _restart_time
+		if left <= 0.0:
+			_punish_delay()
+		elif left <= RESTART_COUNT:
+			_show_count("¡SACA YA!", ceili(left))
+
+func _show_count(text: String, n: int) -> void:
+	if n == _count_shown:
+		return
+	_count_shown = n
+	mm.hud.show_banner("%s  %d" % [text, n], 1.1)
+
+func _punish_delay() -> void:
+	var type := restart_type
+	var team := taker.team_side
+	var at := spot
+	restart_type = ""
+	mm.ball.owner_player = null
+	mm.ball.vel = Vector3.ZERO
+	if type == "throw_in":
+		mm._on_out_of_bounds("throw_in", at, 1 - team)
+		mm.hud.show_banner("DEMORA: el saque de banda pasa al rival", 2.0)
+	else:
+		_corner_against(team, at)
+		mm.hud.show_banner("DEMORA EN EL SAQUE DE META: córner", 2.0)
 
 func _corner_against(team: int, pos: Vector3) -> void:
 	var goal_x := -PitchBuilder.HALF_LEN if team == 0 else PitchBuilder.HALF_LEN
@@ -440,6 +508,21 @@ func _process_holding(delta: float) -> void:
 	if not holder.has_ball():
 		holder = null
 		return
+	# Regla de los 8 segundos
+	if GameData.game_mode != "training" and not mm._pk_active:
+		_hold_time += delta
+		var left := GK_HOLD_LIMIT - _hold_time
+		if left <= 0.0:
+			var team := holder.team_side
+			var at := holder.global_position
+			holder = null
+			mm.ball.owner_player = null
+			mm.ball.vel = Vector3.ZERO
+			_corner_against(team, at)
+			mm.hud.show_banner("8 SEGUNDOS CON EL BALÓN: córner", 2.0)
+			return
+		if left <= 5.0:
+			_show_count("PORTERO", ceili(left))
 	# Con las manos no puede salir del area
 	var goal_x := -PitchBuilder.HALF_LEN if holder.team_side == 0 else PitchBuilder.HALF_LEN
 	var inward := -signf(goal_x)
