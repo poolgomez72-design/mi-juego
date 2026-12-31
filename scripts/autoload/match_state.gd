@@ -43,6 +43,7 @@ var subs_used: Array[int] = [0, 0]
 var gk_rush: Array[bool] = [false, false]
 var subbed_out: Array = [[], []]  # indices del plantel que ya salieron (no pueden volver)
 var event_log: Array[String] = []
+var goals: Array = []   # [equipo, goleador, asistente, minuto]; indices del plantel, -1 = ninguno
 
 func log_event(msg: String) -> void:
 	var line := "[%02d'] %s" % [get_display_minutes(), msg]
@@ -73,6 +74,7 @@ func reset_match() -> void:
 	subs_used = [0, 0]
 	subbed_out = [[], []]
 	event_log.clear()
+	goals = []
 	score_changed.emit(home_score, away_score)
 	half_changed.emit(current_half)
 	phase_changed.emit(phase)

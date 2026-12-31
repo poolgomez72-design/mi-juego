@@ -28,6 +28,7 @@ var _spin_period: int = 0        # func_8004BAA4 Scratch 0xB2 (0=none, +2 per bo
 var _spin_dir: float = 0.0       # func_8004BAA4 Scratch 0xB3 (+1 / -1)
 var owner_player: Node3D = null
 var last_touch_player: Node3D = null
+var assist_player: Node3D = null   # companero que toco antes (para las asistencias)
 var last_touch_team: int = 0
 var pickup_cooldown: float = 0.0
 var is_active_play: bool = true
@@ -91,6 +92,7 @@ func _build_visuals() -> void:
 	add_child(_shadow_node)
 
 func reset_to_center() -> void:
+	assist_player = null
 	global_position = Vector3(0.0, BALL_RADIUS, 0.0)
 	vel = Vector3.ZERO
 	angular_spin_y = 0.0
@@ -101,6 +103,7 @@ func reset_to_center() -> void:
 	_update_shadow()
 
 func place_at(pos: Vector3) -> void:
+	assist_player = null
 	global_position = Vector3(pos.x, BALL_RADIUS, pos.z)
 	vel = Vector3.ZERO
 	angular_spin_y = 0.0
@@ -110,6 +113,7 @@ func place_at(pos: Vector3) -> void:
 	_update_shadow()
 
 func set_owner_player(p: Node3D, team_idx: int) -> void:
+	_track_assist(p)
 	owner_player = p
 	last_touch_player = p
 	last_touch_team = team_idx
@@ -123,6 +127,7 @@ func set_owner_player(p: Node3D, team_idx: int) -> void:
 func kick(kick_vel: Vector3, kicker: Node3D, team_idx: int, spin_y: float = 0.0, p_flight_type: int = 0) -> void:
 	var deliberate := owner_player == kicker
 	owner_player = null
+	_track_assist(kicker)
 	last_touch_player = kicker
 	last_touch_team = team_idx
 	vel = kick_vel
@@ -494,3 +499,10 @@ func _check_pitch_boundaries(pos: Vector3) -> void:
 			var gk_x := signf(pos.x) * 47.136
 			var gk_z := (8.92 if pos.z >= 0.0 else -8.92)
 			out_of_bounds_detected.emit("goal_kick", Vector3(gk_x, 0.0, gk_z), defending_team)
+
+func _track_assist(next: Node3D) -> void:
+	if next == last_touch_player:
+		return
+	var mate := last_touch_player is Player and next is Player and is_instance_valid(last_touch_player) \
+		and (last_touch_player as Player).team_side == (next as Player).team_side
+	assist_player = last_touch_player if mate else null

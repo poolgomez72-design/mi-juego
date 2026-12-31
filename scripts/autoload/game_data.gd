@@ -86,6 +86,7 @@ func setup_champions_match(fixture: Dictionary) -> void:
 	is_two_player = false
 	human_side = 1 if fixture["away"] == champions.data["user"] else 0
 	return_scene = CHAMPIONS_SCENE
+	champions.apply_lineup(human_side)
 
 func is_champions_match() -> bool:
 	return cup_active and cup_id == "champions"
@@ -98,7 +99,7 @@ func is_level(home_goals: int, away_goals: int) -> bool:
 func report_champions(goals: Array, pens: Array) -> void:
 	if champions_pending and is_champions_match():
 		champions_pending = false
-		champions.advance({"goals": goals, "pens": pens})
+		champions.advance({"goals": goals, "pens": pens, "events": MatchState.goals.duplicate(true)})
 var cup_opponents: Array[int] = []
 var team_condition: Array[int] = [2, 2]  # 0=Bad(↓), 1=Poor(↘), 2=Normal(→), 3=Good(↗), 4=Top(↑)
 

@@ -14,6 +14,7 @@ const STAGE_NAMES := {"league": "FASE LIGA", "PO": "PLAY-OFF", "R16": "OCTAVOS D
 	"QF": "CUARTOS DE FINAL", "SF": "SEMIFINAL", "F": "FINAL", "done": "COPA TERMINADA"}
 
 var data: Dictionary = {}
+var fresh: int = -1   # primer partido de "log" aun sin mostrar en la pantalla de resultados
 
 # ---------- Participantes ----------
 
@@ -54,7 +55,10 @@ static func rating(tid: int) -> float:
 func active() -> bool:
 	return not data.is_empty()
 
-func start(user: int) -> bool:
+## "pots" = los 4 bombos armados a mano; vacio = se toman los 36 mejores.
+func start(user: int, pots: Array = []) -> bool:
+	if not pots.is_empty():
+		return _start_with(user, pots)
 	var pool := eligible()
 	if pool.size() < SIZE or not user in pool:
 		return false
@@ -66,13 +70,31 @@ func start(user: int) -> bool:
 	var teams: Array = pool.slice(0, SIZE)
 	if not user in teams:
 		teams[SIZE - 1] = user
+	_create(user, teams, [])
+	return true
+
+func _start_with(user: int, pots: Array) -> bool:
+	var pool := eligible()
+	var teams: Array = []
+	for pot: Array in pots:
+		if pot.size() != SIZE / 4:
+			return false
+		for tid in pot:
+			if not tid in pool or tid in teams:
+				return false
+			teams.append(tid)
+	if pots.size() != 4 or not user in teams:
+		return false
+	_create(user, teams, pots)
+	return true
+
+func _create(user: int, teams: Array, pots: Array) -> void:
 	var rounds := []
 	while rounds.is_empty():
-		rounds = _matchdays(_draw(teams))
+		rounds = _matchdays(_draw(teams, pots))
 	data = {"user": user, "teams": teams, "rounds": rounds, "round": 0, "stage": "league", "leg": 1,
-		"ties": [], "history": [], "champion": -1, "positions": []}
+		"ties": [], "history": [], "log": [], "champion": -1, "positions": []}
 	save()
-	return true
 
 func save() -> void:
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
@@ -115,11 +137,11 @@ static func _ints(value: Variant) -> Variant:
 
 ## 4 bombos de 9. Cada equipo juega contra 2 de cada bombo (1 en casa y 1 fuera).
 ## Nunca contra un club de su pais y, si se puede, maximo 2 de un mismo pais.
-func _draw(teams: Array) -> Array:
+func _draw(teams: Array, chosen: Array = []) -> Array:
 	var countries := {}
 	for tid in teams:
 		countries[tid] = country_of(tid)
-	var pots := _pots(teams, countries)
+	var pots: Array = chosen.duplicate(true) if not chosen.is_empty() else _pots(teams, countries)
 	var best: Array = []
 	var best_cost := 1 << 30
 	for attempt in range(8):
@@ -441,11 +463,16 @@ func advance(result: Dictionary = {}) -> void:
 	if not active() or data["stage"] == "done":
 		return
 	var user: int = data["user"]
+	if not data.has("log"):
+		data["log"] = []   # copa guardada antes de tener estadisticas
+	fresh = data["log"].size()
 	if data["stage"] == "league":
 		for m in data["rounds"][data["round"]]:
-			var score: Array = result["goals"] if user in [m[0], m[1]] and not result.is_empty() else simulate(m[0], m[1])
+			var mine: bool = user in [m[0], m[1]] and not result.is_empty()
+			var score: Array = result["goals"] if mine else simulate(m[0], m[1])
 			m[2] = score[0]
 			m[3] = score[1]
+			_record(m[0], m[1], score, [0, 0], result.get("events", []) if mine else null)
 		data["round"] += 1
 		if data["round"] >= 8:
 			data["round"] = 7
@@ -460,6 +487,8 @@ func advance(result: Dictionary = {}) -> void:
 			var agg_away: int = 0 if first_leg or not two_legs else tie["g1"][0]
 			var played: Dictionary = result if user in [home, away] and not result.is_empty() \
 				else _play(home, away, agg_home, agg_away, not first_leg)
+			var real: bool = user in [home, away] and not result.is_empty()
+			_record(home, away, played["goals"], played.get("pens", [0, 0]), result.get("events", []) if real else null)
 			if first_leg:
 				tie["g1"] = played["goals"]
 				continue
@@ -526,3 +555,100 @@ func _next_stage() -> void:
 		data["stage"] = {"R16": "QF", "QF": "SF", "SF": "F"}[stage]
 	data["ties"] = next
 	data["leg"] = 1
+
+# ---------- Registro de partidos y estadisticas ----------
+
+## "events" = goles reales del partido jugado; null = partido simulado (se sortean los autores).
+func _record(home: int, away: int, goals: Array, pens: Array, events: Variant) -> void:
+	var stage: String = data["stage"]
+	var n: int = data["round"] + 1 if stage == "league" else data["leg"]
+	var list: Array = events.duplicate(true) if events != null else _invent(home, away, goals)
+	data["log"].append({"stage": stage, "n": n, "home": home, "away": away, "goals": goals.duplicate(),
+		"pens": pens.duplicate(), "events": list})
+
+## Titulares de un equipo (el usuario usa su alineacion).
+func starters(tid: int) -> Array:
+	var roster: Array = GameData.get_team(tid).get("players", [])
+	if data.has("lineup") and data.get("user", -1) == tid:
+		return data["lineup"]["ids"]
+	return range(mini(11, roster.size()))
+
+func _invent(home: int, away: int, goals: Array) -> Array:
+	var events := []
+	for side in range(2):
+		var tid := home if side == 0 else away
+		for g in range(goals[side]):
+			var scorer := _pick(tid, {"FW": 6.0, "MF": 3.0, "DF": 1.0}, -1)
+			var assist := _pick(tid, {"MF": 5.0, "FW": 3.0, "DF": 2.0}, scorer) if randf() < 0.75 else -1
+			events.append([side, scorer, assist, randi_range(1, 90)])
+	events.sort_custom(func(a, b): return a[3] < b[3])
+	return events
+
+## Sorteo ponderado por posicion.
+func _pick(tid: int, weights: Dictionary, skip: int) -> int:
+	var roster: Array = GameData.get_team(tid).get("players", [])
+	var pool := []
+	var total := 0.0
+	for i: int in starters(tid):
+		var w: float = weights.get(str(roster[i].get("pos_group", "")), 0.0)
+		if i != skip and w > 0.0:
+			total += w
+			pool.append([i, total])
+	var roll := randf() * total
+	for item in pool:
+		if roll <= item[1]:
+			return item[0]
+	return -1
+
+## Tabla de goleadores (column = 1) o asistentes (column = 2): [equipo, jugador, cantidad].
+func leaders(column: int, limit: int = 10) -> Array:
+	var count := {}
+	for entry: Dictionary in data.get("log", []):
+		for e: Array in entry["events"]:
+			if e[column] < 0:
+				continue
+			var tid: int = entry["home"] if e[0] == 0 else entry["away"]
+			var key := tid * 100 + int(e[column])
+			count[key] = count.get(key, 0) + 1
+	var keys := count.keys()
+	keys.sort_custom(func(a, b): return count[a] > count[b] or (count[a] == count[b] and a < b))
+	return keys.slice(0, limit).map(func(k): return [k / 100, k % 100, count[k]])
+
+## Goles a favor, en contra y vallas invictas de cada equipo en toda la copa.
+func team_stats() -> Array:
+	var rows := {}
+	for entry: Dictionary in data.get("log", []):
+		for side in range(2):
+			var tid: int = entry["home"] if side == 0 else entry["away"]
+			if not rows.has(tid):
+				rows[tid] = {"id": tid, "pj": 0, "gf": 0, "gc": 0, "clean": 0}
+			var row: Dictionary = rows[tid]
+			row["pj"] += 1
+			row["gf"] += entry["goals"][side]
+			row["gc"] += entry["goals"][1 - side]
+			if entry["goals"][1 - side] == 0:
+				row["clean"] += 1
+	return rows.values()
+
+# ---------- Alineacion del usuario ----------
+
+## Guarda en la copa la formacion y los titulares actuales del usuario.
+func save_lineup() -> void:
+	var user: int = data["user"]
+	var side := GameData.human_side
+	var form := GameData.resolve_formation(side)
+	var ids: Array = load("res://scripts/match_manager.gd").lineup_for(user, form)
+	data["lineup"] = {"formation": form, "ids": Array(ids)}
+	save()
+
+func apply_lineup(side: int) -> void:
+	if not data.has("lineup"):
+		return
+	var form: String = data["lineup"]["formation"]
+	GameData.custom_lineups[int(data["user"])] = {"formation": form, "ids": data["lineup"]["ids"].duplicate()}
+	if side == 0:
+		GameData.home_formation = form
+		GameData.home_formation_manual = true
+	else:
+		GameData.away_formation = form
+		GameData.away_formation_manual = true

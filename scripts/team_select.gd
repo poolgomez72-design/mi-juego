@@ -804,7 +804,7 @@ static func _player_ovr(p: Dictionary) -> int:
 	return clampi(roundi(15.0 * total / weight_sum - 22.0), 40, 99)
 
 ## Media del equipo al estilo EA FC: 11 titulares + 7 suplentes, con bono para los que superan el promedio.
-func _team_rating(tid: int) -> int:
+static func _team_rating(tid: int) -> int:
 	var players: Array = GameData.get_team(tid).get("players", [])
 	var n := mini(18, players.size())
 	if n == 0:
@@ -821,17 +821,17 @@ func _team_rating(tid: int) -> int:
 	return floori((total + bonus) / n)
 
 ## Tabla de estrellas de EA FC.
-func _stars_for(rating: int) -> float:
+static func _stars_for(rating: int) -> float:
 	for row in [[83, 5.0], [79, 4.5], [75, 4.0], [71, 3.5], [69, 3.0], [67, 2.5], [65, 2.0], [63, 1.5], [60, 1.0]]:
 		if rating >= row[0]:
 			return row[1]
 	return 0.5
 
 ## [ataque, medio, defensa]: media de los titulares de cada linea (el portero cuenta en defensa).
-func _ratings(tid: int) -> Array[int]:
+static func _ratings(tid: int) -> Array[int]:
 	return [_line_rating(tid, ["FW"]), _line_rating(tid, ["MF"]), _line_rating(tid, ["GK", "DF"])]
 
-func _line_rating(tid: int, groups: Array) -> int:
+static func _line_rating(tid: int, groups: Array) -> int:
 	var players: Array = GameData.get_team(tid).get("players", [])
 	var total := 0.0
 	var count := 0
@@ -846,6 +846,8 @@ func _back_to_menu() -> void:
 	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
 
 func _kickoff() -> void:
+	if GameData.is_champions_match():
+		GameData.champions.save_lineup()   # cambios hechos en Gestion del equipo
 	GameData.return_scene = GameData.CHAMPIONS_SCENE if GameData.is_champions_match() else "res://scenes/main_menu.tscn"
 	GameData.preview_speed = 1.0
 	if GameData.game_mode in ["cup", "world_cup"] and not GameData.cup_active:

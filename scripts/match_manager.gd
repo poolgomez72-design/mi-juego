@@ -676,6 +676,18 @@ func _physics_process(_delta: float) -> void:
 				players[i]._play_anim(p_anim[i], 0.04, 0.55)
 		_replay_cursor += 0.55 # Slow-motion 0.55x replay!
 
+## Guarda quien marco y quien dio el pase (los autogoles no cuentan para nadie).
+func _note_goal(scoring_team: int) -> void:
+	var by := ball.last_touch_player as Player
+	var helper := ball.assist_player as Player
+	var scorer := -1
+	var assist := -1
+	if by != null and by.team_side == scoring_team:
+		scorer = by.roster_slot
+		if helper != null and helper != by and helper.team_side == scoring_team:
+			assist = helper.roster_slot
+	MatchState.goals.append([scoring_team, scorer, assist, MatchState.get_display_minutes()])
+
 func _on_goal_detected(scoring_team: int) -> void:
 	if _pk_active:
 		_resolve_pk_turn(true)
@@ -690,6 +702,7 @@ func _on_goal_detected(scoring_team: int) -> void:
 		scorer = GameData.get_team_abbr(GameData.home_team_id if scoring_team == 0 else GameData.away_team_id)
 	rules.apply_pending_cards()
 	add_stoppage(1.0)
+	_note_goal(scoring_team)
 	MatchState.record_goal(scoring_team, scorer)
 	_is_replaying = false
 	_phase_timer = 1.6
